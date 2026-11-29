@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { downloadBlob } from '../lib/storage.js';
-import { api, useAdmin } from '../lib/api.jsx';
+import MapEmbed, { mapsDirections, wazeLink } from './MapEmbed.jsx';
 
 function useNow(ms = 1000) {
   const [now, setNow] = useState(Date.now());
@@ -36,44 +35,27 @@ function Countdown({ target }) {
   );
 }
 
-function makeIcs(ev) {
-  const [y, m, d] = ev.date.split('-');
-  const [hh = '16', mm = '00'] = (ev.time || '16:00').split(':');
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-  const esc = (s) => (s || '').replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
-  return [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//cumple-alma//ES', 'BEGIN:VEVENT',
-    `UID:cumple-alma-${y}${m}${d}@cumple-alma`, `DTSTAMP:${stamp}`,
-    `DTSTART:${y}${m}${d}T${hh}${mm}00`, 'DURATION:PT4H',
-    'SUMMARY:Cumpleaños de Alma Amelia 🎪',
-    `LOCATION:${esc([ev.place, ev.address].filter(Boolean).join(', '))}`,
-    `DESCRIPTION:${esc(ev.note)}`,
-    'END:VEVENT', 'END:VCALENDAR',
-  ].join('\r\n');
+/** Enlace a Google Calendar (se abre en el navegador, no descarga nada). */
+function calendarLink(ev) {
+  const [y, m, d] = ev.date.split('-').map(Number);
+  const [hh, mm] = (ev.time || '16:00').split(':').map(Number);
+  const fmt = (dt) =>
+    `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}` +
+    `T${String(dt.getHours()).padStart(2, '0')}${String(dt.getMinutes()).padStart(2, '0')}00`;
+  const start = new Date(y, m - 1, d, hh, mm);
+  const end = new Date(y, m - 1, d, hh + 4, mm);
+  const p = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: 'Cumpleaños de Alma Amelia 🎪',
+    dates: `${fmt(start)}/${fmt(end)}`,
+    ctz: 'America/Santiago',
+    location: [ev.place, ev.address].filter(Boolean).join(', '),
+    details: `${ev.note || ''}\n${window.location.origin}`,
+  });
+  return `https://calendar.google.com/calendar/render?${p}`;
 }
 
-export default function EventInfo({ data, error, onSaved }) {
-  const { isAdmin } = useAdmin();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const ev = data?.event;
-
-  const save = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const r = await api('event', { method: 'PUT', body: { event: draft } });
-      onSaved(r.event);
-      setEditing(false);
-    } catch (err) {
-      alert(err.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const field = (k) => ({ value: draft[k] || '', onChange: (e) => setDraft({ ...draft, [k]: e.target.value }) });
-
+export default function EventInfo({ event: ev, error }) {
   if (!ev) {
     return (
       <section id="fiesta" className="section">
@@ -87,51 +69,33 @@ export default function EventInfo({ data, error, onSaved }) {
   const dateLabel = ev.date
     ? new Date(`${ev.date}T12:00`).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
     : 'Fecha por confirmar';
+  const mapQuery = ev.address || ev.place;
 
   return (
     <section id="fiesta" className="section">
       <h2 className="section-title"><span>📅</span> La gran función</h2>
       <Countdown target={target} />
 
-      {!editing ? (
-        <div className="info-grid">
-          <div className="info-card c-red"><i>🗓️</i><b>Cuándo</b><p className="cap">{dateLabel}</p><p>{ev.time ? `${ev.time} hrs` : ''}</p></div>
-          <div className="info-card c-blue">
-            <i>📍</i><b>Dónde</b><p>{ev.place || 'Lugar por confirmar'}</p>
-            {ev.address && (
-              <a className="link" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.address)}`}>
-                {ev.address} ↗
-              </a>
-            )}
-          </div>
-          <div className="info-card c-green"><i>👗</i><b>Vestimenta</b><p>{ev.dress}</p></div>
-          <div className="info-card c-purple"><i>🎈</i><b>Detalles</b><p>{ev.note}</p></div>
-        </div>
-      ) : (
-        <form className="card form" onSubmit={save}>
-          <div className="form-grid">
-            <label>Fecha<input type="date" {...field('date')} /></label>
-            <label>Hora<input type="time" {...field('time')} /></label>
-            <label>Lugar<input placeholder="Ej: Casa de los abuelos" {...field('place')} /></label>
-            <label>Dirección<input placeholder="Calle 123, Comuna" {...field('address')} /></label>
-            <label className="full">Vestimenta<input {...field('dress')} /></label>
-            <label className="full">Detalles<textarea rows={3} {...field('note')} /></label>
-          </div>
-          <div className="row center">
-            <button className="btn btn-green" type="submit" disabled={saving}>{saving ? 'Guardando…' : '💾 Guardar'}</button>
-            <button className="btn btn-ghost" type="button" onClick={() => setEditing(false)}>Cancelar</button>
-          </div>
-        </form>
-      )}
+      <div className="info-grid">
+        <div className="info-card c-red"><i>🗓️</i><b>Cuándo</b><p className="cap">{dateLabel}</p><p>{ev.time ? `${ev.time} hrs` : ''}</p></div>
+        <div className="info-card c-blue"><i>📍</i><b>Dónde</b><p>{ev.place || 'Lugar por confirmar'}</p>{ev.address && <p className="muted">{ev.address}</p>}</div>
+        <div className="info-card c-green"><i>👗</i><b>Vestimenta</b><p>{ev.dress}</p></div>
+        <div className="info-card c-purple"><i>🎈</i><b>Detalles</b><p>{ev.note}</p></div>
+      </div>
 
-      {!editing && (
-        <div className="row center wrap">
-          {isAdmin && <button className="btn btn-ghost" onClick={() => { setDraft(ev); setEditing(true); }}>✏️ Editar datos</button>}
-          {ev.date && (
-            <button className="btn btn-blue" onClick={() => downloadBlob(new Blob([makeIcs(ev)], { type: 'text/calendar' }), 'cumple-alma.ics')}>
-              📆 Agregar al calendario
-            </button>
-          )}
+      {mapQuery && (
+        <div className="map-wrap">
+          <MapEmbed query={mapQuery} />
+          <div className="row center wrap">
+            <a className="btn btn-blue" href={mapsDirections(mapQuery)} target="_blank" rel="noreferrer">🗺️ Cómo llegar (Google Maps)</a>
+            <a className="btn btn-purple" href={wazeLink(mapQuery)} target="_blank" rel="noreferrer">🚗 Abrir en Waze</a>
+            {ev.date && <a className="btn btn-green" href={calendarLink(ev)} target="_blank" rel="noreferrer">📆 Agendar en Google Calendar</a>}
+          </div>
+        </div>
+      )}
+      {!mapQuery && ev.date && (
+        <div className="row center">
+          <a className="btn btn-green" href={calendarLink(ev)} target="_blank" rel="noreferrer">📆 Agendar en Google Calendar</a>
         </div>
       )}
     </section>

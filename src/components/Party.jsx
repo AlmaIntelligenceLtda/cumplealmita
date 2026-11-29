@@ -1,21 +1,22 @@
 import { useEffect, useState } from 'react';
 import Hero from './Hero.jsx';
+import MyRsvp from './MyRsvp.jsx';
 import EventInfo from './EventInfo.jsx';
 import Characters from './Characters.jsx';
 import Gallery from './Gallery.jsx';
 import Guestbook from './Guestbook.jsx';
-import Rsvp from './Rsvp.jsx';
 import Confetti from './Confetti.jsx';
-import { AdminProvider, useAdmin, useApi } from '../lib/api.jsx';
+import AdminPanel from './AdminPanel.jsx';
+import { AdminProvider, useAdmin } from '../lib/api.jsx';
 import { sfx } from '../lib/sfx.js';
 
 const NAV = [
   ['inicio', '🎪', 'Inicio'],
-  ['fiesta', '📅', 'Fiesta'],
+  ['mi-respuesta', '🙋', 'Mi respuesta'],
+  ['fiesta', '📍', 'Fiesta'],
   ['amigos', '🎭', 'Amigos'],
   ['fotos', '📸', 'Fotos'],
   ['saludos', '💌', 'Saludos'],
-  ['asistencia', '🙋', 'Asistencia'],
 ];
 
 export default function Party(props) {
@@ -26,12 +27,26 @@ export default function Party(props) {
   );
 }
 
-function PartyInner({ onReplayIntro }) {
+/** Convierte URLs del texto de créditos en enlaces. */
+function Linkify({ text }) {
+  return text.split(/(https?:\/\/\S+)/g).map((part, i) =>
+    /^https?:\/\//.test(part) ? (
+      <a key={i} className="link" href={part} target="_blank" rel="noreferrer noopener">{part}</a>
+    ) : (
+      part
+    )
+  );
+}
+
+function PartyInner({ site, guest, onGuestChange, onEditRsvp, onReplayIntro }) {
+  const { isAdmin } = useAdmin();
   const [burst, setBurst] = useState(1);
-  const ev = useApi('event', { refreshMs: 60000 });
+  const [panel, setPanel] = useState(false);
+  const theme = site.data?.theme;
 
   useEffect(() => {
     document.body.classList.add('party-bg');
+    if (window.location.hash === '#organizador') setPanel(true);
     return () => document.body.classList.remove('party-bg');
   }, []);
 
@@ -49,56 +64,37 @@ function PartyInner({ onReplayIntro }) {
         ))}
       </nav>
 
-      <Hero cover={ev.data?.cover} onChanged={ev.reload} />
-      <EventInfo data={ev.data} error={ev.error} onSaved={(event) => ev.setData((d) => ({ ...d, event }))} />
+      <Hero cover={site.data?.cover} />
+      <MyRsvp guest={guest} onGuestChange={onGuestChange} onEdit={onEditRsvp} />
+      <EventInfo event={site.data?.event} error={site.error} />
       <Characters />
       <Gallery />
       <Guestbook />
-      <Rsvp />
 
       <footer className="footer">
-        <Organizer />
         <div className="row wrap center">
           <button className="btn btn-yellow" onClick={onReplayIntro}>🏎️ Ver la entrada otra vez</button>
           <button className="btn btn-pink" onClick={() => { sfx.chime(); setBurst((b) => b + 1); }}>🎉 ¡Más confeti!</button>
         </div>
+
+        <div className="legal">
+          {theme?.attribution && <p>{theme.attribution}</p>}
+          {theme?.credits && (
+            <p className="credits-src">
+              <b>Créditos y fuentes:</b> <Linkify text={theme.credits} />
+            </p>
+          )}
+          <p>Los amigos del circo en 3D (Lulú, Tito, Leo y Bimba) son personajes originales creados para esta invitación.</p>
+        </div>
+
         <p className="credits">Hecho con mucho cariño para Alma Amelia Ibarra Castillo 💖</p>
+        <button className="org-link" onClick={() => setPanel(true)}>🎩 Organizador</button>
       </footer>
-    </div>
-  );
-}
 
-function Organizer() {
-  const { isAdmin, login, logout } = useAdmin();
-  const [pin, setPin] = useState('');
-  const [err, setErr] = useState('');
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setErr('');
-    try {
-      await login(pin.trim());
-      setPin('');
-    } catch (e2) {
-      setErr(e2.message);
-    }
-  };
-
-  return (
-    <div className="footer-card">
-      <h3>🎩 Modo organizador</h3>
-      {isAdmin ? (
-        <>
-          <p>Estás en modo organizador: puedes editar los datos, cambiar la portada y borrar fotos, saludos o confirmaciones.</p>
-          <button className="btn btn-ghost" onClick={logout}>Salir del modo organizador</button>
-        </>
-      ) : (
-        <form className="form row center wrap" onSubmit={submit}>
-          <input type="password" inputMode="numeric" placeholder="PIN" value={pin} onChange={(e) => setPin(e.target.value)} style={{ maxWidth: 160 }} />
-          <button className="btn btn-blue" type="submit">Entrar</button>
-          {err && <p className="err" style={{ width: '100%' }}>{err}</p>}
-        </form>
+      {isAdmin && !panel && (
+        <button className="fab-admin btn" onClick={() => setPanel(true)}>🎩 Panel</button>
       )}
+      {panel && <AdminPanel site={site} onClose={() => setPanel(false)} />}
     </div>
   );
 }

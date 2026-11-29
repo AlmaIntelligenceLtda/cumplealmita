@@ -1,10 +1,14 @@
 // Utilidades compartidas por las funciones serverless (los archivos con "_" no son rutas en Vercel).
 import { neon } from '@neondatabase/serverless';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
 let _sql;
 export const db = () => (_sql ??= neon(process.env.DATABASE_URL));
 export const newId = () => randomUUID();
+
+// Token privado que recibe cada invitado para poder editar su propia respuesta
+export const newToken = () => randomBytes(24).toString('hex');
+export const hashToken = (t) => createHash('sha256').update(String(t || '')).digest('hex');
 
 export class HttpError extends Error {
   constructor(status, message) {

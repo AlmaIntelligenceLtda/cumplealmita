@@ -9,29 +9,58 @@ const DEFAULT_EVENT = {
   note: 'Habrá torta, juegos, globos y mucha diversión de circo.',
 };
 
+const DEFAULT_THEME = {
+  attribution:
+    'Plim Plim® y sus personajes son marcas registradas de sus respectivos titulares. ' +
+    'Esta invitación es un homenaje familiar, sin fines comerciales, y no está afiliada, patrocinada ni aprobada por ellos.',
+  credits: '',
+  mascot: '',
+};
+
+async function upsert(key, value) {
+  await db()`insert into settings (key, value, updated_at) values (${key}, ${JSON.stringify(value)}::jsonb, now())
+    on conflict (key) do update set value = excluded.value, updated_at = now()`;
+}
+
 export default route({
-  // Datos de la fiesta + id de la foto de portada
+  // Datos de la fiesta, portada y temática
   GET: async () => {
-    const rows = await db()`select key, value from settings where key in ('event', 'cover')`;
+    const rows = await db()`select key, value from settings where key in ('event', 'cover', 'theme')`;
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-    return { event: { ...DEFAULT_EVENT, ...(map.event || {}) }, cover: map.cover?.id || null };
+    return {
+      event: { ...DEFAULT_EVENT, ...(map.event || {}) },
+      cover: map.cover?.id || null,
+      theme: { ...DEFAULT_THEME, ...(map.theme || {}) },
+    };
   },
 
-  // Editar datos (solo organizador)
+  // Editar datos o temática (solo organizador)
   PUT: async (req) => {
     requireAdmin(req);
-    const b = (await readBody(req)).event || {};
-    const event = {
-      date: /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : '',
-      time: /^\d{2}:\d{2}$/.test(b.time) ? b.time : '',
-      place: text(b.place, 120),
-      address: text(b.address, 200),
-      dress: text(b.dress, 200),
-      note: text(b.note, 600),
-    };
-    await db()`insert into settings (key, value, updated_at) values ('event', ${JSON.stringify(event)}::jsonb, now())
-      on conflict (key) do update set value = excluded.value, updated_at = now()`;
-    return { event };
+    const b = await readBody(req);
+    const out = {};
+    if (b.event) {
+      const e = b.event;
+      out.event = {
+        date: /^\d{4}-\d{2}-\d{2}$/.test(e.date) ? e.date : '',
+        time: /^\d{2}:\d{2}$/.test(e.time) ? e.time : '',
+        place: text(e.place, 120),
+        address: text(e.address, 250),
+        dress: text(e.dress, 200),
+        note: text(e.note, 600),
+      };
+      await upsert('event', out.event);
+    }
+    if (b.theme) {
+      const t = b.theme;
+      out.theme = {
+        attribution: text(t.attribution, 800) || DEFAULT_THEME.attribution,
+        credits: text(t.credits, 800),
+        mascot: text(t.mascot, 64),
+      };
+      await upsert('theme', out.theme);
+    }
+    return out;
   },
 
   // Cambiar la foto de portada (solo organizador)

@@ -1,13 +1,11 @@
 import * as THREE from 'three';
-import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 /* =========================================================================
    Personajes ORIGINALES del "Circo de Colores".
    Cada uno es un rig simple con nodos con nombre:
      Body, Head, ArmL, ArmR, LegL, LegR
-   y clips de animación (Reposo, Saludar, Saltar, Bailar, Aplaudir, Girar, Asentir)
-   que se exportan dentro del .glb para usarlos en Blender, Unity, web, etc.
+   y clips de animación (Reposo, Saludar, Saltar, Bailar, Aplaudir, Girar, Asentir).
    ========================================================================= */
 
 export const CHARACTERS = [
@@ -315,19 +313,11 @@ export function createCharacter(id) {
   return { root, clips: buildClips() };
 }
 
-/** Exporta un personaje como .glb binario con todas sus animaciones. */
-export async function exportCharacterGLB(id) {
-  const { root, clips } = createCharacter(id);
-  const exporter = new GLTFExporter();
-  const glb = await exporter.parseAsync(root, { binary: true, animations: clips });
-  return new Blob([glb], { type: 'model/gltf-binary' });
-}
-
 /* =========================================================================
    Escenario 3D interactivo
    ========================================================================= */
 export function createStage(container, { onSelect } = {}) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(container.clientWidth, container.clientHeight);
   renderer.shadowMap.enabled = true;
@@ -472,14 +462,6 @@ export function createStage(container, { onSelect } = {}) {
 
   return {
     play,
-    /** Foto PNG con fondo transparente de los personajes en su pose actual. */
-    snapshot() {
-      stage.visible = false;
-      renderer.render(scene, camera);
-      const url = renderer.domElement.toDataURL('image/png');
-      stage.visible = true;
-      return url;
-    },
     dispose() {
       cancelAnimationFrame(raf);
       io.disconnect();

@@ -1,9 +1,10 @@
-// Utilidades de archivos e imágenes del lado del navegador.
+// Utilidades de imágenes del lado del navegador (no se descarga nada).
 
-export const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36);
-
-/** Reduce y comprime una imagen a JPEG (dataURL) antes de subirla. */
-export async function compressImage(file, max = 1400, quality = 0.78) {
+/**
+ * Reduce y comprime una imagen antes de subirla.
+ * png: true mantiene la transparencia (ideal para imágenes de la temática).
+ */
+export async function compressImage(file, { max = 1400, quality = 0.78, png = false } = {}) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
@@ -17,31 +18,13 @@ export async function compressImage(file, max = 1400, quality = 0.78) {
     canvas.width = Math.round(img.naturalWidth * scale);
     canvas.height = Math.round(img.naturalHeight * scale);
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!png) {
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', quality);
+    return png ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', quality);
   } finally {
     URL.revokeObjectURL(url);
   }
-}
-
-export function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
-
-export function downloadDataUrl(dataUrl, filename) {
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
 }
