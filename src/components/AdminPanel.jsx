@@ -3,6 +3,7 @@ import { api, photoUrl, refreshAll, useAdmin, useApi } from '../lib/api.jsx';
 import { compressImage } from '../lib/storage.js';
 import { ageLabel, dateLabel, fillTemplate, inviteLink, placeLabel, plural, tally, waPhone } from '../lib/guest.js';
 import MapEmbed from './MapEmbed.jsx';
+import SendInvite from './SendInvite.jsx';
 
 const TABS = [
   ['invitados', '👨‍👩‍👧', 'Invitados'],
@@ -133,23 +134,34 @@ function flattenInvites(families) {
   return out;
 }
 
-function whatsappUrl(site, item) {
+function whatsappText(site, item) {
   const ev = site.data.event;
-  const text = fillTemplate(site.data.whatsapp.template, {
+  return fillTemplate(site.data.whatsapp.template, {
     nombre: item.guest ? item.name.split(' ')[0] : item.name,
     link: inviteLink(item.inv.code),
     fecha: `${dateLabel(ev)}${ev.time ? `, ${ev.time} hrs` : ''}`,
     lugar: placeLabel(ev),
   });
-  return `https://wa.me/${waPhone(item.phone)}?text=${encodeURIComponent(text)}`;
 }
 
-/** Abre WhatsApp con el mensaje y marca la invitación como enviada. */
-async function sendWhatsApp(site, item, onMarked) {
-  if (!waPhone(item.phone)) return alert(`${item.name} no tiene un WhatsApp válido. Agrégalo en la pestaña Invitados.`);
-  window.open(whatsappUrl(site, item), '_blank', 'noopener');
-  const { invitation } = await api('invitations', { method: 'POST', body: { id: item.inv.id, sent: true } });
-  onMarked(item.inv.id, invitation.sent_at);
+/** Botón "Enviar": abre la ventana con la imagen de la invitación y las opciones de WhatsApp. */
+function useInviteSender(site, onMarked) {
+  const [item, setItem] = useState(null);
+  const send = (it) => {
+    if (!waPhone(it.phone)) return alert(`${it.name} no tiene un WhatsApp válido. Agrégalo en la pestaña Invitados.`);
+    setItem(it);
+  };
+  const modal = item ? (
+    <SendInvite
+      site={site}
+      item={item}
+      text={whatsappText(site, item)}
+      waUrl={`https://wa.me/${waPhone(item.phone)}?text=${encodeURIComponent(whatsappText(site, item))}`}
+      onMarked={onMarked}
+      onClose={() => setItem(null)}
+    />
+  ) : null;
+  return [send, modal];
 }
 
 function InviteStatus({ inv }) {
@@ -177,6 +189,7 @@ function TabInvitados({ site }) {
 
   const markSent = (id, sent_at) =>
     setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at } : i)) })) }));
+  const [sendInvite, sendModal] = useInviteSender(site, markSent);
 
   const remove = async (f) => {
     if (!confirm(`¿Eliminar a ${f.name} y sus invitaciones? Los links enviados dejarán de funcionar.`)) return;
@@ -217,6 +230,7 @@ function TabInvitados({ site }) {
 
   return (
     <div>
+      {sendModal}
       <div className="totals five">
         <div className="tot c4"><b>{all.length}</b><span>invitados</span></div>
         <div className="tot c2"><b>{t.yesAdults}</b><span>adultos vienen</span></div>
@@ -278,7 +292,7 @@ function TabInvitados({ site }) {
                       {it.inv.note && <span className="small">📝 {it.inv.note}</span>}
                     </div>
                     <div className="inv-row-btns">
-                      <button className="btn btn-small btn-green" disabled={!waPhone(it.phone)} onClick={() => sendWhatsApp(site, it, markSent).catch((e) => flash('❌ ' + e.message))}>
+                      <button className="btn btn-small btn-green" disabled={!waPhone(it.phone)} onClick={() => sendInvite(it)}>
                         💬 {it.inv.sent_at ? 'Reenviar' : 'Enviar'}
                       </button>
                       <button className="btn btn-small btn-ghost" onClick={() => copy(inviteLink(it.inv.code), '🔗 Link copiado')}>🔗</button>
@@ -396,7 +410,7 @@ function TabDifusion({ site }) {
   const markSent = (id, sent_at) =>
     setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at } : i)) })) }));
 
-  const send = (it) => sendWhatsApp(site, it, markSent).catch((e) => flash('❌ ' + e.message));
+  const [send, sendModal] = useInviteSender(site, markSent);
   const unmark = async (it) => {
     try {
       const { invitation } = await api('invitations', { method: 'POST', body: { id: it.inv.id, sent: false } });
@@ -426,11 +440,12 @@ function TabDifusion({ site }) {
 
   return (
     <>
+      {sendModal}
       <div className="card">
         <h3 className="adm-h">💬 Difusión por WhatsApp</h3>
         <p className="muted">
-          Se envía <b>una invitación a la vez</b>: al tocar “Enviar” se abre WhatsApp con el mensaje y el link personal listos;
-          solo presionas enviar en WhatsApp y vuelves aquí para la siguiente.
+          Se envía <b>una invitación a la vez</b>: al tocar “Enviar” se prepara la <b>imagen de la invitación con la foto de Alma</b>
+          y se abre WhatsApp con el mensaje y el link personal listos; solo envías y vuelves aquí para la siguiente.
         </p>
         <div className="progress">
           <div className="progress-bar"><i style={{ width: `${items.length ? (sent / items.length) * 100 : 0}%` }} /></div>
