@@ -10,7 +10,7 @@ function useNow(ms = 1000) {
   return now;
 }
 
-function Countdown({ target }) {
+export function Countdown({ target }) {
   const now = useNow();
   if (!target) return <p className="muted center">La fecha se anunciará pronto ⏳</p>;
   const diff = target - now;
@@ -36,7 +36,7 @@ function Countdown({ target }) {
 }
 
 /** Enlace a Google Calendar (se abre en el navegador, no descarga nada). */
-function calendarLink(ev) {
+export function calendarLink(ev) {
   const [y, m, d] = ev.date.split('-').map(Number);
   const [hh, mm] = (ev.time || '16:00').split(':').map(Number);
   const fmt = (dt) =>

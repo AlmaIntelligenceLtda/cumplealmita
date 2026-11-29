@@ -6,8 +6,8 @@ let _sql;
 export const db = () => (_sql ??= neon(process.env.DATABASE_URL));
 export const newId = () => randomUUID();
 
-// Token privado que recibe cada invitado para poder editar su propia respuesta
-export const newToken = () => randomBytes(24).toString('hex');
+// Código corto y difícil de adivinar para el link personal de cada invitación (/i/<code>)
+export const newCode = () => randomBytes(7).toString('base64url');
 export const hashToken = (t) => createHash('sha256').update(String(t || '')).digest('hex');
 
 export class HttpError extends Error {

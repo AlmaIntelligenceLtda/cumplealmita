@@ -10,11 +10,21 @@ const DEFAULT_EVENT = {
 };
 
 const DEFAULT_THEME = {
+  owner: 'Smilehood',
+  website: '',
   attribution:
-    'Plim Plim® y sus personajes son marcas registradas de sus respectivos titulares. ' +
-    'Esta invitación es un homenaje familiar, sin fines comerciales, y no está afiliada, patrocinada ni aprobada por ellos.',
+    'Plim Plim® – Un Héroe del Corazón, sus personajes, nombres e imágenes son marcas registradas y propiedad de sus titulares. ' +
+    'Se usan en esta invitación como homenaje familiar, sin fines comerciales.',
   credits: '',
   mascot: '',
+};
+
+const DEFAULT_WHATSAPP = {
+  template:
+    '¡Hola {nombre}! 🎪🎈\n' +
+    'Plim Plim y sus amigos te invitan al cumpleaños de *Alma Amelia*, ¡que cumple 2 añitos!\n\n' +
+    '📅 {fecha}\n📍 {lugar}\n\n' +
+    'Abre tu invitación y confírmanos tu asistencia aquí 👉 {link}',
 };
 
 async function upsert(key, value) {
@@ -23,18 +33,17 @@ async function upsert(key, value) {
 }
 
 export default route({
-  // Datos de la fiesta, portada y temática
   GET: async () => {
-    const rows = await db()`select key, value from settings where key in ('event', 'cover', 'theme')`;
+    const rows = await db()`select key, value from settings where key in ('event', 'cover', 'theme', 'whatsapp')`;
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     return {
       event: { ...DEFAULT_EVENT, ...(map.event || {}) },
       cover: map.cover?.id || null,
       theme: { ...DEFAULT_THEME, ...(map.theme || {}) },
+      whatsapp: { ...DEFAULT_WHATSAPP, ...(map.whatsapp || {}) },
     };
   },
 
-  // Editar datos o temática (solo organizador)
   PUT: async (req) => {
     requireAdmin(req);
     const b = await readBody(req);
@@ -53,17 +62,24 @@ export default route({
     }
     if (b.theme) {
       const t = b.theme;
+      const website = text(t.website, 200);
       out.theme = {
+        owner: text(t.owner, 120),
+        website: website && !/^https?:\/\//i.test(website) ? `https://${website}` : website,
         attribution: text(t.attribution, 800) || DEFAULT_THEME.attribution,
         credits: text(t.credits, 800),
         mascot: text(t.mascot, 64),
       };
       await upsert('theme', out.theme);
     }
+    if (b.whatsapp) {
+      out.whatsapp = { template: text(b.whatsapp.template, 1500) || DEFAULT_WHATSAPP.template };
+      await upsert('whatsapp', out.whatsapp);
+    }
     return out;
   },
 
-  // Cambiar la foto de portada (solo organizador)
+  // Foto de portada de Alma (solo organizador)
   POST: async (req) => {
     requireAdmin(req);
     const { mime, data } = parseImage((await readBody(req)).dataUrl);

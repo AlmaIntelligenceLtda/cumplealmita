@@ -1,29 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 const PIN_KEY = 'alma.pin';
-const GUEST_KEY = 'alma.guest';
+const CODE_KEY = 'alma.code';
 const getPin = () => localStorage.getItem(PIN_KEY) || '';
 
-/* ---------- Invitado (se recuerda en este teléfono para poder editar su respuesta) ---------- */
-export function getGuest() {
-  try {
-    return JSON.parse(localStorage.getItem(GUEST_KEY)) || null;
-  } catch {
-    return null;
+/** Código de invitación del link /i/<code> (se recuerda en este teléfono). */
+export function readInviteCode() {
+  const m = window.location.pathname.match(/^\/i\/([\w-]{4,32})\/?$/);
+  if (m) {
+    localStorage.setItem(CODE_KEY, m[1]);
+    return m[1];
   }
+  return localStorage.getItem(CODE_KEY) || '';
 }
-export const saveGuest = (g) => localStorage.setItem(GUEST_KEY, JSON.stringify(g));
-export const clearGuest = () => localStorage.removeItem(GUEST_KEY);
+export const forgetInviteCode = () => localStorage.removeItem(CODE_KEY);
 
 /** Llama a las funciones serverless de /api. */
 export async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(`/api/${path}`, {
     method,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-admin-pin': getPin(),
-      'x-guest-token': getGuest()?.token || '',
-    },
+    headers: { 'Content-Type': 'application/json', 'x-admin-pin': getPin() },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));

@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, photoUrl, refreshAll, useAdmin, useApi } from '../lib/api.jsx';
 import { compressImage } from '../lib/storage.js';
-import { ageLabel, guestTitle, plural, roleLabel } from '../lib/guest.js';
+import { ageLabel, dateLabel, fillTemplate, inviteLink, placeLabel, plural, tally, waPhone } from '../lib/guest.js';
 import MapEmbed from './MapEmbed.jsx';
 
 const TABS = [
-  ['invitados', '🙋', 'Invitados'],
+  ['invitados', '👨‍👩‍👧', 'Invitados'],
+  ['difusion', '💬', 'Difusión'],
   ['fiesta', '📅', 'Fiesta'],
   ['ubicacion', '📍', 'Ubicación'],
   ['fotos', '📸', 'Fotos'],
-  ['tematica', '🎪', 'Temática'],
+  ['tematica', '🎪', 'Plim Plim®'],
   ['saludos', '💌', 'Saludos'],
 ];
 
@@ -28,8 +29,8 @@ export default function AdminPanel({ site, onClose }) {
   }, [onClose]);
 
   return (
-    <div className="admin-overlay" onClick={onClose}>
-      <div className="admin" onClick={(e) => e.stopPropagation()}>
+    <div className="admin-overlay">
+      <div className="admin">
         <header className="admin-head">
           <h2>🎩 Panel del organizador</h2>
           <button className="admin-x" onClick={onClose} aria-label="Cerrar">✕</button>
@@ -51,7 +52,8 @@ export default function AdminPanel({ site, onClose }) {
                 <p className="muted center">Cargando…</p>
               ) : (
                 <>
-                  {tab === 'invitados' && <TabInvitados />}
+                  {tab === 'invitados' && <TabInvitados site={site} />}
+                  {tab === 'difusion' && <TabDifusion site={site} />}
                   {tab === 'fiesta' && <TabFiesta site={site} />}
                   {tab === 'ubicacion' && <TabUbicacion site={site} />}
                   {tab === 'fotos' && <TabFotos />}
@@ -77,18 +79,14 @@ function useFlash() {
   const flash = (m) => {
     setMsg(m);
     clearTimeout(t.current);
-    t.current = setTimeout(() => setMsg(''), 3000);
+    t.current = setTimeout(() => setMsg(''), 3500);
   };
   return [msg, flash];
 }
 const Flash = ({ msg }) => (msg ? <p className={`flash-msg ${msg.startsWith('❌') ? 'bad' : ''}`}>{msg}</p> : null);
 
-async function saveEvent(site, patch) {
-  await api('event', { method: 'PUT', body: { event: { ...site.data.event, ...patch } } });
-  await site.reload();
-}
-async function saveTheme(site, patch) {
-  await api('event', { method: 'PUT', body: { theme: { ...site.data.theme, ...patch } } });
+async function saveSettings(site, key, patch) {
+  await api('event', { method: 'PUT', body: { [key]: { ...site.data[key], ...patch } } });
   await site.reload();
 }
 
@@ -115,96 +113,379 @@ function Login({ login }) {
   );
 }
 
-/* ---------- Invitados ---------- */
-function TabInvitados() {
-  const { data, setData, error, reload } = useApi('rsvp', { refreshMs: 20000 });
-  const [filter, setFilter] = useState('si');
-  const [msg, flash] = useFlash();
-  const list = data?.rsvp || [];
-  const yes = list.filter((r) => r.attending);
-  const no = list.filter((r) => !r.attending);
-  const t = {
-    fam: yes.length,
-    adults: yes.reduce((s, r) => s + r.adults, 0),
-    kids: yes.reduce((s, r) => s + r.kids, 0),
-  };
-  const shown = filter === 'si' ? yes : filter === 'no' ? no : list;
+/** Aplana familias → lista de invitaciones con destinatario y teléfono resueltos. */
+function flattenInvites(families) {
+  const out = [];
+  for (const f of families) {
+    for (const inv of f.invitations) {
+      const guest = inv.guest_id ? f.guests.find((g) => g.id === inv.guest_id) : null;
+      const covered = guest ? [guest] : f.guests;
+      out.push({
+        inv,
+        family: f,
+        guest,
+        covered,
+        name: guest ? guest.name : f.name,
+        phone: guest ? guest.phone || f.phone : f.phone,
+      });
+    }
+  }
+  return out;
+}
 
-  const remove = async (r) => {
-    if (!confirm(`¿Eliminar la respuesta de ${r.name}?`)) return;
+function whatsappUrl(site, item) {
+  const ev = site.data.event;
+  const text = fillTemplate(site.data.whatsapp.template, {
+    nombre: item.guest ? item.name.split(' ')[0] : item.name,
+    link: inviteLink(item.inv.code),
+    fecha: `${dateLabel(ev)}${ev.time ? `, ${ev.time} hrs` : ''}`,
+    lugar: placeLabel(ev),
+  });
+  return `https://wa.me/${waPhone(item.phone)}?text=${encodeURIComponent(text)}`;
+}
+
+/** Abre WhatsApp con el mensaje y marca la invitación como enviada. */
+async function sendWhatsApp(site, item, onMarked) {
+  if (!waPhone(item.phone)) return alert(`${item.name} no tiene un WhatsApp válido. Agrégalo en la pestaña Invitados.`);
+  window.open(whatsappUrl(site, item), '_blank', 'noopener');
+  const { invitation } = await api('invitations', { method: 'POST', body: { id: item.inv.id, sent: true } });
+  onMarked(item.inv.id, invitation.sent_at);
+}
+
+function InviteStatus({ inv }) {
+  return (
+    <span className="inv-status">
+      <span className={`st-chip ${inv.sent_at ? 'on' : ''}`}>{inv.sent_at ? '📤 Enviada' : '✉️ Sin enviar'}</span>
+      {inv.opened_at && <span className="st-chip on blue">👀 Abierta</span>}
+      {inv.responded_at && <span className="st-chip on green">✅ Respondió</span>}
+    </span>
+  );
+}
+
+const statusIcon = (g) => (g.attending === true ? '✅' : g.attending === false ? '❌' : '⏳');
+
+/* ---------- Invitados (familias) ---------- */
+function TabInvitados({ site }) {
+  const { data, setData, error } = useApi('families', { refreshMs: 20000 });
+  const [editing, setEditing] = useState(null); // null | {} (nueva) | familia
+  const [q, setQ] = useState('');
+  const [msg, flash] = useFlash();
+  const families = data?.families || [];
+  const all = families.flatMap((f) => f.guests);
+  const t = tally(all);
+  const shown = families.filter((f) => !q || `${f.name} ${f.guests.map((g) => g.name).join(' ')}`.toLowerCase().includes(q.toLowerCase()));
+
+  const markSent = (id, sent_at) =>
+    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at } : i)) })) }));
+
+  const remove = async (f) => {
+    if (!confirm(`¿Eliminar a ${f.name} y sus invitaciones? Los links enviados dejarán de funcionar.`)) return;
     try {
-      await api(`rsvp?id=${encodeURIComponent(r.id)}`, { method: 'DELETE' });
-      setData((d) => ({ rsvp: d.rsvp.filter((x) => x.id !== r.id) }));
+      setData(await api(`families?id=${encodeURIComponent(f.id)}`, { method: 'DELETE' }));
+      flash('🗑️ Familia eliminada');
     } catch (e) {
       flash('❌ ' + e.message);
     }
   };
 
-  const copy = async () => {
-    const line = (r) =>
-      `• ${guestTitle(r)} — ${plural(r.adults, 'adulto', 'adultos')}` +
-      (r.children.length ? `; niños: ${r.children.map((c) => `${c.name} (${ageLabel(c.age)})`).join(', ')}` : '') +
-      (r.phone ? `; tel: ${r.phone}` : '') +
-      (r.note ? `; nota: ${r.note}` : '');
-    const txt =
-      `🎪 Cumple de Alma — ${t.fam} familias, ${t.adults} adultos, ${t.kids} niños\n\n✅ VIENEN\n` +
-      yes.map(line).join('\n') +
-      (no.length ? `\n\n😢 NO VIENEN\n${no.map((r) => `• ${guestTitle(r)}`).join('\n')}` : '');
+  const copy = async (text, label = '📋 Copiado') => {
     try {
-      await navigator.clipboard.writeText(txt);
-      flash('📋 ¡Lista copiada! Pégala en WhatsApp o donde quieras.');
+      await navigator.clipboard.writeText(text);
+      flash(label);
     } catch {
       flash('❌ No se pudo copiar');
     }
   };
 
+  const copySummary = () => {
+    const line = (g) => `${statusIcon(g)} ${g.name}${g.kind === 'child' ? ` (niño/a${g.age != null ? `, ${ageLabel(g.age)}` : ''})` : ''}`;
+    const txt =
+      `🎪 Cumple de Alma — Confirmados: ${t.yesAdults} adultos y ${t.yesKids} niños · No vienen: ${t.no} · Sin respuesta: ${t.pending}\n\n` +
+      families.map((f) => `*${f.name}*\n${f.guests.map(line).join('\n')}${f.invitations.some((i) => i.note) ? `\n📝 ${f.invitations.map((i) => i.note).filter(Boolean).join(' / ')}` : ''}`).join('\n\n');
+    copy(txt, '📋 Resumen copiado. Pégalo en WhatsApp o donde quieras.');
+  };
+
+  if (editing) {
+    return (
+      <FamilyEditor
+        initial={editing}
+        onCancel={() => setEditing(null)}
+        onSaved={(d) => { setData(d); setEditing(null); flash('✅ Familia guardada'); }}
+      />
+    );
+  }
+
   return (
     <div>
-      <div className="totals">
-        <div className="tot c0"><b>{t.fam}</b><span>familias</span></div>
-        <div className="tot c1"><b>{t.adults}</b><span>adultos</span></div>
-        <div className="tot c2"><b>{t.kids}</b><span>niños</span></div>
-        <div className="tot c3"><b>{t.adults + t.kids}</b><span>personas</span></div>
+      <div className="totals five">
+        <div className="tot c4"><b>{all.length}</b><span>invitados</span></div>
+        <div className="tot c2"><b>{t.yesAdults}</b><span>adultos vienen</span></div>
+        <div className="tot c1"><b>{t.yesKids}</b><span>niños vienen</span></div>
+        <div className="tot c0"><b>{t.no}</b><span>no vienen</span></div>
+        <div className="tot c3"><b>{t.pending}</b><span>sin respuesta</span></div>
       </div>
 
       <div className="row wrap center">
-        {[['si', `✅ Vienen (${yes.length})`], ['no', `😢 No vienen (${no.length})`], ['todos', `Todos (${list.length})`]].map(([id, l]) => (
-          <button key={id} className={`chip ${filter === id ? 'on' : ''}`} style={{ '--c': '#2b1d52' }} onClick={() => setFilter(id)}>{l}</button>
-        ))}
-        <button className="btn btn-small btn-blue" onClick={copy} disabled={!list.length}>📋 Copiar lista</button>
-        <button className="btn btn-small btn-ghost" onClick={reload}>🔄</button>
+        <button className="btn btn-green" onClick={() => setEditing({})}>➕ Nueva familia</button>
+        <input className="search" placeholder="🔍 Buscar…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn btn-small btn-ghost" onClick={copySummary} disabled={!families.length}>📋 Copiar resumen</button>
       </div>
       <Flash msg={msg} />
 
       {!data && <p className="muted center">{error || 'Cargando…'}</p>}
-      {data && shown.length === 0 && <p className="muted center">Aún no hay respuestas aquí.</p>}
+      {data && families.length === 0 && (
+        <div className="empty-state">
+          <div>👨‍👩‍👧‍👦</div>
+          <p>Aún no hay invitados. Crea la primera familia y agrega a sus integrantes.</p>
+        </div>
+      )}
 
-      <div className="guest-list">
-        {shown.map((r) => (
-          <div key={r.id} className={`guest-card ${r.attending ? '' : 'no'}`}>
-            <div className="guest-top">
-              <b>{r.name}</b>
-              <span className="role-chip">{roleLabel(r.role)}</span>
-              <span className={`status ${r.attending ? 'yes' : 'no'}`}>{r.attending ? 'Viene' : 'No viene'}</span>
+      <div className="family-list">
+        {shown.map((f) => {
+          const items = flattenInvites([f]);
+          const ft = tally(f.guests);
+          return (
+            <div key={f.id} className="family-card">
+              <div className="family-head">
+                <div>
+                  <h4>{f.name}</h4>
+                  <span className={`mode-chip ${f.mode}`}>{f.mode === 'family' ? '👨‍👩‍👧 Invitación familiar' : '✉️ Invitaciones individuales'}</span>
+                  <span className="muted small"> · {plural(ft.adults, 'adulto', 'adultos')}, {plural(ft.kids, 'niño', 'niños')}</span>
+                </div>
+                <div className="family-actions">
+                  <button className="btn btn-small btn-ghost" onClick={() => setEditing(f)}>✏️ Editar</button>
+                  <button className="btn btn-small btn-ghost danger" onClick={() => remove(f)}>🗑️</button>
+                </div>
+              </div>
+
+              <ul className="members">
+                {f.guests.map((g) => (
+                  <li key={g.id} className={g.attending === true ? 'yes' : g.attending === false ? 'no' : ''}>
+                    <span>{statusIcon(g)}</span> {g.name}
+                    {g.kind === 'child' && <small> · 🧒 {ageLabel(g.age) || 'niño/a'}</small>}
+                  </li>
+                ))}
+              </ul>
+              {f.note && <p className="muted small">🗒️ {f.note}</p>}
+
+              <div className="inv-rows">
+                {items.map((it) => (
+                  <div key={it.inv.id} className="inv-row">
+                    <div className="inv-row-info">
+                      <b>🎟️ {it.name}</b>
+                      <span className={waPhone(it.phone) ? 'muted small' : 'warn small'}>{waPhone(it.phone) ? `📱 ${it.phone}` : '⚠️ Sin WhatsApp'}</span>
+                      <InviteStatus inv={it.inv} />
+                      {it.inv.note && <span className="small">📝 {it.inv.note}</span>}
+                    </div>
+                    <div className="inv-row-btns">
+                      <button className="btn btn-small btn-green" disabled={!waPhone(it.phone)} onClick={() => sendWhatsApp(site, it, markSent).catch((e) => flash('❌ ' + e.message))}>
+                        💬 {it.inv.sent_at ? 'Reenviar' : 'Enviar'}
+                      </button>
+                      <button className="btn btn-small btn-ghost" onClick={() => copy(inviteLink(it.inv.code), '🔗 Link copiado')}>🔗</button>
+                      <a className="btn btn-small btn-ghost" href={inviteLink(it.inv.code)} target="_blank" rel="noreferrer" title="Ver invitación">👀</a>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
-            {r.attending && (
-              <p>
-                👨‍👩 {plural(r.adults, 'adulto', 'adultos')}
-                {r.children.length > 0 && <> · 🧒 {r.children.map((c) => `${c.name} (${ageLabel(c.age)})`).join(', ')}</>}
-              </p>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const emptyGuest = (kind = 'adult') => ({ id: null, name: '', kind, age: kind === 'child' ? 2 : '', phone: '' });
+
+function FamilyEditor({ initial, onSaved, onCancel }) {
+  const isNew = !initial.id;
+  const [f, setF] = useState(() =>
+    isNew
+      ? { name: 'Familia ', mode: 'family', phone: '', note: '', guests: [emptyGuest('adult'), emptyGuest('adult'), emptyGuest('child')] }
+      : { ...initial, guests: initial.guests.map((g) => ({ ...g, age: g.age ?? '' })) }
+  );
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const set = (patch) => setF((x) => ({ ...x, ...patch }));
+  const setGuest = (i, patch) => set({ guests: f.guests.map((g, j) => (j === i ? { ...g, ...patch } : g)) });
+  const modeChanged = !isNew && f.mode !== initial.mode;
+
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setErr('');
+    try {
+      const body = { ...f, guests: f.guests.filter((g) => g.name.trim()) };
+      onSaved(await api('families', { method: isNew ? 'POST' : 'PUT', body }));
+    } catch (er) {
+      setErr(er.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="card form family-editor" onSubmit={save}>
+      <h3 className="adm-h">{isNew ? '➕ Nueva familia' : `✏️ Editar ${initial.name}`}</h3>
+
+      <label>Nombre de la familia o grupo<input autoFocus maxLength={80} value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder="Familia Pérez González" /></label>
+
+      <div className="mode-pick">
+        <button type="button" className={f.mode === 'family' ? 'on' : ''} onClick={() => set({ mode: 'family' })}>
+          <span>👨‍👩‍👧</span><b>Invitación familiar</b><small>Un solo link para toda la familia</small>
+        </button>
+        <button type="button" className={f.mode === 'individual' ? 'on' : ''} onClick={() => set({ mode: 'individual' })}>
+          <span>✉️</span><b>Invitaciones individuales</b><small>Un link para cada integrante</small>
+        </button>
+      </div>
+      {modeChanged && <p className="warn small">⚠️ Al cambiar el tipo se generan links nuevos; los que ya enviaste dejarán de funcionar.</p>}
+
+      <label>
+        {f.mode === 'family' ? 'WhatsApp de la familia' : 'WhatsApp de respaldo (si un integrante no tiene el suyo)'}
+        <input inputMode="tel" maxLength={25} value={f.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="+56 9 1234 5678" />
+      </label>
+
+      <h4 className="members-title">Integrantes</h4>
+      <div className="member-rows">
+        {f.guests.map((g, i) => (
+          <div key={g.id || `n${i}`} className={`member-row ${g.kind}`}>
+            <div className="kind-toggle">
+              <button type="button" className={g.kind === 'adult' ? 'on' : ''} onClick={() => setGuest(i, { kind: 'adult', age: '' })}>🧑 Adulto</button>
+              <button type="button" className={g.kind === 'child' ? 'on' : ''} onClick={() => setGuest(i, { kind: 'child', age: g.age === '' ? 2 : g.age })}>🧒 Niño/a</button>
+            </div>
+            <input className="m-name" maxLength={60} value={g.name} placeholder="Nombre" onChange={(e) => setGuest(i, { name: e.target.value })} />
+            {g.kind === 'child' && (
+              <label className="m-age">Edad<input type="number" min="0" max="18" value={g.age} onChange={(e) => setGuest(i, { age: e.target.value === '' ? '' : Number(e.target.value) })} /></label>
             )}
-            {r.note && <p className="muted">📝 {r.note}</p>}
-            {r.phone && (
-              <p>
-                📱 <a className="link" href={`https://wa.me/${r.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">{r.phone}</a>
-              </p>
+            {f.mode === 'individual' && (
+              <input className="m-phone" inputMode="tel" maxLength={25} value={g.phone} placeholder="WhatsApp (opcional)" onChange={(e) => setGuest(i, { phone: e.target.value })} />
             )}
-            <small className="muted">{new Date(r.updated_at || r.created_at).toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' })}</small>
-            <button className="del" onClick={() => remove(r)} title="Eliminar">✕</button>
+            <button type="button" className="kid-del" onClick={() => set({ guests: f.guests.filter((_, j) => j !== i) })} aria-label="Quitar">✕</button>
           </div>
         ))}
       </div>
-    </div>
+      <div className="row center wrap">
+        <button type="button" className="btn btn-small btn-blue" onClick={() => set({ guests: [...f.guests, emptyGuest('adult')] })}>➕ Adulto</button>
+        <button type="button" className="btn btn-small btn-yellow" onClick={() => set({ guests: [...f.guests, emptyGuest('child')] })}>➕ Niño/a</button>
+      </div>
+
+      <label style={{ marginTop: 14 }}>Nota interna (solo la ves tú)<input maxLength={300} value={f.note} onChange={(e) => set({ note: e.target.value })} placeholder="Ej: compañeros del jardín" /></label>
+
+      {err && <p className="err center">{err}</p>}
+      <div className="row center">
+        <button className="btn btn-green" disabled={saving}>{saving ? 'Guardando…' : '💾 Guardar familia'}</button>
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancelar</button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------- Difusión por WhatsApp ---------- */
+function TabDifusion({ site }) {
+  const { data, setData } = useApi('families', { refreshMs: 20000 });
+  const [tpl, setTpl] = useState(site.data.whatsapp.template);
+  const [filter, setFilter] = useState('pendientes');
+  const [msg, flash] = useFlash();
+  const items = useMemo(() => flattenInvites(data?.families || []), [data]);
+  const sent = items.filter((i) => i.inv.sent_at).length;
+  const next = items.find((i) => !i.inv.sent_at && waPhone(i.phone));
+  const noPhone = items.filter((i) => !waPhone(i.phone)).length;
+  const shown = items.filter((i) => (filter === 'pendientes' ? !i.inv.sent_at : filter === 'enviadas' ? i.inv.sent_at : true));
+  const preview = items[0] || null;
+
+  const markSent = (id, sent_at) =>
+    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at } : i)) })) }));
+
+  const send = (it) => sendWhatsApp(site, it, markSent).catch((e) => flash('❌ ' + e.message));
+  const unmark = async (it) => {
+    try {
+      const { invitation } = await api('invitations', { method: 'POST', body: { id: it.inv.id, sent: false } });
+      markSent(it.inv.id, invitation.sent_at);
+    } catch (e) {
+      flash('❌ ' + e.message);
+    }
+  };
+
+  const saveTpl = async () => {
+    try {
+      await saveSettings(site, 'whatsapp', { template: tpl });
+      flash('✅ Mensaje guardado');
+    } catch (e) {
+      flash('❌ ' + e.message);
+    }
+  };
+
+  const previewText = preview
+    ? fillTemplate(tpl, {
+        nombre: preview.guest ? preview.name.split(' ')[0] : preview.name,
+        link: inviteLink(preview.inv.code),
+        fecha: `${dateLabel(site.data.event)}${site.data.event.time ? `, ${site.data.event.time} hrs` : ''}`,
+        lugar: placeLabel(site.data.event),
+      })
+    : '';
+
+  return (
+    <>
+      <div className="card">
+        <h3 className="adm-h">💬 Difusión por WhatsApp</h3>
+        <p className="muted">
+          Se envía <b>una invitación a la vez</b>: al tocar “Enviar” se abre WhatsApp con el mensaje y el link personal listos;
+          solo presionas enviar en WhatsApp y vuelves aquí para la siguiente.
+        </p>
+        <div className="progress">
+          <div className="progress-bar"><i style={{ width: `${items.length ? (sent / items.length) * 100 : 0}%` }} /></div>
+          <b>{sent} de {items.length} enviadas</b>
+          {noPhone > 0 && <span className="warn small"> · ⚠️ {noPhone} sin WhatsApp</span>}
+        </div>
+        <div className="row center">
+          <button className="btn btn-big btn-green" disabled={!next} onClick={() => send(next)}>
+            {next ? `📤 Enviar a la siguiente: ${next.name}` : items.length ? '🎉 ¡Todas enviadas!' : 'Primero crea invitados'}
+          </button>
+        </div>
+        <Flash msg={msg} />
+      </div>
+
+      <div className="card">
+        <div className="row wrap center" style={{ marginTop: 0 }}>
+          {[['pendientes', `✉️ Pendientes (${items.length - sent})`], ['enviadas', `📤 Enviadas (${sent})`], ['todas', `Todas (${items.length})`]].map(([id, l]) => (
+            <button key={id} className={`chip ${filter === id ? 'on' : ''}`} style={{ '--c': '#2b1d52' }} onClick={() => setFilter(id)}>{l}</button>
+          ))}
+        </div>
+        {shown.length === 0 && <p className="muted center">Nada por aquí.</p>}
+        <div className="inv-rows">
+          {shown.map((it) => (
+            <div key={it.inv.id} className="inv-row">
+              <div className="inv-row-info">
+                <b>🎟️ {it.name}</b>
+                {it.guest && <span className="muted small">de {it.family.name}</span>}
+                <span className={waPhone(it.phone) ? 'muted small' : 'warn small'}>{waPhone(it.phone) ? `📱 ${it.phone}` : '⚠️ Sin WhatsApp'}</span>
+                <InviteStatus inv={it.inv} />
+              </div>
+              <div className="inv-row-btns">
+                <button className="btn btn-small btn-green" disabled={!waPhone(it.phone)} onClick={() => send(it)}>💬 {it.inv.sent_at ? 'Reenviar' : 'Enviar'}</button>
+                {it.inv.sent_at && <button className="btn btn-small btn-ghost" title="Marcar como no enviada" onClick={() => unmark(it)}>↺</button>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="card form">
+        <h3 className="adm-h">✍️ Mensaje</h3>
+        <p className="muted small">
+          Usa <code>{'{nombre}'}</code>, <code>{'{fecha}'}</code>, <code>{'{lugar}'}</code> y <code>{'{link}'}</code>; se reemplazan para cada invitado.
+          Texto entre *asteriscos* sale en negrita en WhatsApp.
+        </p>
+        <textarea rows={8} maxLength={1500} value={tpl} onChange={(e) => setTpl(e.target.value)} />
+        {previewText && (
+          <div className="wa-preview">
+            <small>Vista previa ({preview.name}):</small>
+            <div className="wa-bubble">{previewText}</div>
+          </div>
+        )}
+        <div className="row center"><button className="btn btn-green" onClick={saveTpl}>💾 Guardar mensaje</button></div>
+      </div>
+    </>
   );
 }
 
@@ -214,14 +495,12 @@ function TabFiesta({ site }) {
   const [msg, flash] = useFlash();
   const [saving, setSaving] = useState(false);
   const field = (k) => ({ value: d[k] || '', onChange: (e) => setD({ ...d, [k]: e.target.value }) });
-  const link = window.location.origin;
-  const invite = `🎪 ¡Estás invitado al cumpleaños de Alma Amelia! Cumple 2 añitos 🎈\nConfirma tu asistencia aquí 👉 ${link}`;
 
   const save = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await saveEvent(site, { date: d.date, time: d.time, dress: d.dress, note: d.note });
+      await saveSettings(site, 'event', { date: d.date, time: d.time, dress: d.dress, note: d.note });
       flash('✅ Datos guardados');
     } catch (er) {
       flash('❌ ' + er.message);
@@ -231,29 +510,17 @@ function TabFiesta({ site }) {
   };
 
   return (
-    <>
-      <form className="card form" onSubmit={save}>
-        <h3 className="adm-h">📅 Datos de la fiesta</h3>
-        <div className="form-grid">
-          <label>Fecha<input type="date" {...field('date')} /></label>
-          <label>Hora<input type="time" {...field('time')} /></label>
-          <label className="full">Vestimenta<input maxLength={200} {...field('dress')} /></label>
-          <label className="full">Detalles<textarea rows={3} maxLength={600} {...field('note')} /></label>
-        </div>
-        <div className="row center"><button className="btn btn-green" disabled={saving}>{saving ? 'Guardando…' : '💾 Guardar'}</button></div>
-        <Flash msg={msg} />
-      </form>
-
-      <div className="card share-box">
-        <h3 className="adm-h">📣 Compartir la invitación</h3>
-        <p className="muted">Envía este link a las familias. Al abrirlo verán la entrada al circo y podrán confirmar.</p>
-        <div className="row wrap center">
-          <code className="share-link">{link}</code>
-          <button className="btn btn-small btn-ghost" onClick={() => navigator.clipboard.writeText(link).then(() => flash('📋 Link copiado'))}>Copiar link</button>
-          <a className="btn btn-small btn-green" href={`https://wa.me/?text=${encodeURIComponent(invite)}`} target="_blank" rel="noreferrer">💬 Enviar por WhatsApp</a>
-        </div>
+    <form className="card form" onSubmit={save}>
+      <h3 className="adm-h">📅 Datos de la fiesta</h3>
+      <div className="form-grid">
+        <label>Fecha<input type="date" {...field('date')} /></label>
+        <label>Hora<input type="time" {...field('time')} /></label>
+        <label className="full">Vestimenta<input maxLength={200} {...field('dress')} /></label>
+        <label className="full">Detalles<textarea rows={3} maxLength={600} {...field('note')} /></label>
       </div>
-    </>
+      <div className="row center"><button className="btn btn-green" disabled={saving}>{saving ? 'Guardando…' : '💾 Guardar'}</button></div>
+      <Flash msg={msg} />
+    </form>
   );
 }
 
@@ -267,9 +534,9 @@ function TabUbicacion({ site }) {
   const save = async (e) => {
     e.preventDefault();
     try {
-      await saveEvent(site, d);
+      await saveSettings(site, 'event', d);
       setPreview(d.address || d.place);
-      flash('✅ Ubicación guardada. ¡Ya se ve en el mapa de la invitación!');
+      flash('✅ Ubicación guardada. ¡Ya se ve en el mapa de las invitaciones!');
     } catch (er) {
       flash('❌ ' + er.message);
     }
@@ -298,7 +565,7 @@ function TabUbicacion({ site }) {
   );
 }
 
-/* ---------- Gestor de imágenes (fotos y temática) ---------- */
+/* ---------- Gestor de imágenes ---------- */
 function PhotoManager({ kind, png = false, renderExtra, emptyText }) {
   const { data, setData } = useApi(`photos?kind=${kind}`, { refreshMs: 0 });
   const [busy, setBusy] = useState(0);
@@ -351,7 +618,7 @@ function PhotoManager({ kind, png = false, renderExtra, emptyText }) {
         onDrop={(e) => { e.preventDefault(); add(e.dataTransfer.files); }}>
         <div className="dz-ico">{busy ? '⏳' : '➕'}</div>
         <b>{busy ? `Subiendo… quedan ${busy}` : 'Toca aquí o arrastra imágenes'}</b>
-        <span>{png ? 'PNG con fondo transparente se ven mejor' : 'Puedes elegir varias a la vez'}</span>
+        <span>{png ? 'Las PNG con fondo transparente se ven mejor' : 'Puedes elegir varias a la vez'}</span>
         <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
       </div>
       <Flash msg={msg} />
@@ -360,7 +627,7 @@ function PhotoManager({ kind, png = false, renderExtra, emptyText }) {
         {photos.map((p) => (
           <div key={p.id} className="adm-photo">
             <img src={photoUrl(p.id)} alt="" loading="lazy" />
-            <input className="caption" placeholder="Texto…" maxLength={140} value={p.caption}
+            <input className="caption" placeholder={png ? 'Nombre del personaje…' : 'Texto…'} maxLength={140} value={p.caption}
               onChange={(e) => setCaption(p.id, e.target.value)} onBlur={(e) => saveCaption(p.id, e.target.value)} />
             {renderExtra?.(p)}
             <button className="del" onClick={() => del(p.id)} title="Eliminar">✕</button>
@@ -381,10 +648,10 @@ function TabFotos() {
   );
 }
 
-/* ---------- Temática ---------- */
+/* ---------- Temática Plim Plim® ---------- */
 function TabTematica({ site }) {
   const theme = site.data.theme;
-  const [d, setD] = useState({ attribution: theme.attribution, credits: theme.credits });
+  const [d, setD] = useState({ owner: theme.owner, website: theme.website, attribution: theme.attribution, credits: theme.credits });
   const [msg, flash] = useFlash();
   const [coverBusy, setCoverBusy] = useState(false);
   const coverInput = useRef(null);
@@ -392,7 +659,7 @@ function TabTematica({ site }) {
   const saveTexts = async (e) => {
     e.preventDefault();
     try {
-      await saveTheme(site, d);
+      await saveSettings(site, 'theme', d);
       flash('✅ Guardado');
     } catch (er) {
       flash('❌ ' + er.message);
@@ -417,7 +684,7 @@ function TabTematica({ site }) {
 
   const toggleMascot = async (id) => {
     try {
-      await saveTheme(site, { mascot: theme.mascot === id ? '' : id });
+      await saveSettings(site, 'theme', { mascot: theme.mascot === id ? '' : id });
     } catch (er) {
       flash('❌ ' + er.message);
     }
@@ -426,46 +693,48 @@ function TabTematica({ site }) {
   return (
     <>
       <div className="card">
-        <h3 className="adm-h">👧 Foto de portada de Alma</h3>
+        <h3 className="adm-h">👧 Foto de Alma</h3>
         <div className="row wrap center">
           <div className="cover small">
             {site.data.cover ? <img src={photoUrl(site.data.cover)} alt="Portada" /> : <span className="cover-empty">Sin foto</span>}
           </div>
           <button className="btn btn-pink" onClick={() => coverInput.current.click()} disabled={coverBusy}>
-            {coverBusy ? 'Subiendo…' : '📷 Cambiar foto de portada'}
+            {coverBusy ? 'Subiendo…' : '📷 Cambiar foto de Alma'}
           </button>
           <input ref={coverInput} type="file" accept="image/*" hidden onChange={onCover} />
         </div>
       </div>
 
       <div className="card">
-        <h3 className="adm-h">🎪 Imágenes de la temática Plim Plim®</h3>
+        <h3 className="adm-h">🎪 Plim Plim y sus amigos</h3>
         <p className="muted">
-          Sube aquí las imágenes oficiales de la temática que tengas. Aparecen flotando en la portada, y la que marques con
-          ⭐ será el <b>anfitrión</b> que saluda a los invitados al confirmar.
+          Sube las imágenes oficiales de Plim Plim y sus amigos (PNG con fondo transparente). La marcada con ⭐ va al centro de cada
+          tarjeta de invitación; las demás la acompañan y flotan en la portada.
         </p>
         <PhotoManager
           kind="theme"
           png
-          emptyText="Aún no hay imágenes de la temática."
+          emptyText="Aún no hay imágenes de Plim Plim."
           renderExtra={(p) => (
             <button className={`mascot-btn ${theme.mascot === p.id ? 'on' : ''}`} onClick={() => toggleMascot(p.id)}>
-              {theme.mascot === p.id ? '⭐ Anfitrión' : '☆ Usar como anfitrión'}
+              {theme.mascot === p.id ? '⭐ Principal' : '☆ Usar como principal'}
             </button>
           )}
         />
       </div>
 
       <form className="card form" onSubmit={saveTexts}>
-        <h3 className="adm-h">®️ Marca registrada y fuentes</h3>
-        <label>
-          Aviso de marca registrada (se muestra en la invitación y al confirmar)
-          <textarea rows={4} maxLength={800} value={d.attribution} onChange={(e) => setD({ ...d, attribution: e.target.value })} />
-        </label>
-        <label style={{ marginTop: 12 }}>
-          Créditos y fuentes de las imágenes (los links se vuelven clickeables)
-          <textarea rows={3} maxLength={800} value={d.credits} onChange={(e) => setD({ ...d, credits: e.target.value })} placeholder="Ej: Imágenes de Plim Plim® tomadas de https://… — sitio oficial" />
-        </label>
+        <h3 className="adm-h">®️ Copyright y fuentes</h3>
+        <p className="muted small">Se muestra en cada tarjeta de invitación y al pie de la página.</p>
+        <div className="form-grid">
+          <label>Titular de la marca (©)<input maxLength={120} value={d.owner} onChange={(e) => setD({ ...d, owner: e.target.value })} placeholder="Smilehood" /></label>
+          <label>Sitio web oficial<input maxLength={200} value={d.website} onChange={(e) => setD({ ...d, website: e.target.value })} placeholder="https://…" /></label>
+          <label className="full">Aviso de marca registrada<textarea rows={3} maxLength={800} value={d.attribution} onChange={(e) => setD({ ...d, attribution: e.target.value })} /></label>
+          <label className="full">
+            Créditos y fuentes de las imágenes (los links se vuelven clickeables)
+            <textarea rows={3} maxLength={800} value={d.credits} onChange={(e) => setD({ ...d, credits: e.target.value })} placeholder="Ej: Imágenes oficiales de Plim Plim® tomadas de https://…" />
+          </label>
+        </div>
         <div className="row center"><button className="btn btn-green">💾 Guardar</button></div>
         <Flash msg={msg} />
       </form>
