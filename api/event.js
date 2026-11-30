@@ -28,20 +28,11 @@ const DEFAULT_WHATSAPP = {
     '📅 {fecha}\n📍 {lugar}\n\n' +
     'Abre tu invitación y confírmanos tu asistencia aquí 👉 {link}',
   reminder:
-    '¡Hola {nombre}! 🎈
-' +
-    '¡Faltan {dias} para el cumpleaños de *Alma Amelia*! 🎂🎪
-
-' +
-    '{confirmacion}
-
-' +
-    '📅 {fecha}
-📍 {lugar}
-
-' +
-    '🗺️ Google Maps: {maps}
-🚗 Waze: {waze}',
+    '¡Hola {nombre}! 🎈\n' +
+    '¡Faltan {dias} para el cumpleaños de *Alma Amelia*! 🎂🎪\n\n' +
+    '{confirmacion}\n\n' +
+    '📅 {fecha}\n📍 {lugar}\n\n' +
+    '🗺️ Google Maps: {maps}\n🚗 Waze: {waze}',
 };
 
 const coord = (v, max) => {
