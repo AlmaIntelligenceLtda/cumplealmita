@@ -28,18 +28,18 @@
     radial-gradient(circle at 100% 0, rgba(41, 182, 246, 0.18) 0 120px, transparent 121px);
   animation: obIn 0.6s cubic-bezier(0.2, 1.4, 0.4, 1);
 }
-.inv-hosts { display: flex; align-items: flex-end; justify-content: center; gap: 4px; margin-top: -4px; min-height: 120px; }
+.inv-hosts { display: flex; align-items: flex-end; justify-content: center; gap: 2px; margin: -4px -10px 0; min-height: 160px; }
 .inv-mascot {
-  width: clamp(140px, 40vw, 210px);
-  height: clamp(140px, 40vw, 210px);
+  width: clamp(190px, 52vw, 300px);
+  height: clamp(190px, 52vw, 300px);
   object-fit: contain;
   filter: drop-shadow(0 12px 12px rgba(43, 29, 82, 0.25));
   animation: float 3s ease-in-out infinite;
 }
-.inv-mascot.fallback { display: grid; place-items: center; font-size: 110px; }
+.inv-mascot.fallback { display: grid; place-items: center; font-size: 150px; }
 .inv-friend {
-  width: clamp(54px, 15vw, 90px);
-  height: clamp(54px, 15vw, 90px);
+  width: clamp(68px, 19vw, 125px);
+  height: clamp(68px, 19vw, 125px);
   object-fit: contain;
   filter: drop-shadow(0 8px 8px rgba(43, 29, 82, 0.2));
   animation: float 3.4s ease-in-out infinite;
@@ -261,3 +261,25 @@
 .send-inv-img { display: grid; place-items: center; min-height: 200px; background: #fff6e3; border-radius: 16px; overflow: hidden; }
 .send-inv-img img { width: 100%; display: block; }
 .send-inv-btns { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; align-items: stretch; text-align: center; }
+
+/* Ubicación con pin */
+.loc-map { width: 100%; border: 5px solid #fff; border-radius: 20px; box-shadow: var(--shadow); margin-top: 12px; z-index: 0; overflow: hidden; }
+.red-pin { background: none; border: 0; filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.35)); }
+.loc-results { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.loc-res { text-align: left; border: 2px solid #e7e0ff; background: #fff; border-radius: 12px; padding: 8px 10px; font: inherit; font-size: 14px; color: var(--ink); cursor: pointer; }
+.loc-res.on { border-color: var(--red); background: #fff1f2; }
+.loc-coords { font-family: ui-monospace, monospace; font-size: 12px; }
+.loc-paste { margin: 10px 0; }
+.loc-paste summary { cursor: pointer; font-weight: 600; color: var(--purple); }
+.loc-paste input { width: 100%; margin-top: 8px; border: 2px solid #e7e0ff; border-radius: 12px; padding: 10px; font-size: 15px; }
+
+/* Recordatorio */
+.remind-card.on { border: 3px solid var(--yellow); background: linear-gradient(180deg, #fffbe6, #fff 160px); }
+.totals.three { grid-template-columns: repeat(3, 1fr); }
+.remind-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  background: #fff4c2; border: 3px solid var(--yellow); border-radius: 16px; padding: 10px 14px; margin-bottom: 14px; font-weight: 600;
+}
+.remind-tpl { margin-top: 14px; }
+.remind-tpl summary { cursor: pointer; font-weight: 600; color: var(--purple); }
+.remind-tpl textarea { width: 100%; margin-top: 8px; }

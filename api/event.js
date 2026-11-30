@@ -1,10 +1,12 @@
-import { db, newId, parseImage, readBody, requireAdmin, route, text } from './_lib.js';
+import { db, HttpError, newId, parseImage, query, readBody, requireAdmin, route, text } from './_lib.js';
 
 const DEFAULT_EVENT = {
   date: '',
   time: '16:00',
   place: '',
   address: '',
+  lat: null, // coordenadas exactas del pin (para Google Maps / Waze)
+  lng: null,
   dress: '¡Ven con ropa de muchos colores! 🌈',
   note: 'Habrá torta, juegos, globos y mucha diversión de circo.',
 };
@@ -25,6 +27,26 @@ const DEFAULT_WHATSAPP = {
     'Plim Plim y sus amigos te invitan al cumpleaños de *Alma Amelia*, ¡que cumple 2 añitos!\n\n' +
     '📅 {fecha}\n📍 {lugar}\n\n' +
     'Abre tu invitación y confírmanos tu asistencia aquí 👉 {link}',
+  reminder:
+    '¡Hola {nombre}! 🎈
+' +
+    '¡Faltan {dias} para el cumpleaños de *Alma Amelia*! 🎂🎪
+
+' +
+    '{confirmacion}
+
+' +
+    '📅 {fecha}
+📍 {lugar}
+
+' +
+    '🗺️ Google Maps: {maps}
+🚗 Waze: {waze}',
+};
+
+const coord = (v, max) => {
+  const n = Number(v);
+  return v !== null && v !== '' && Number.isFinite(n) && Math.abs(n) <= max ? Math.round(n * 1e6) / 1e6 : null;
 };
 
 async function upsert(key, value) {
@@ -32,8 +54,27 @@ async function upsert(key, value) {
     on conflict (key) do update set value = excluded.value, updated_at = now()`;
 }
 
+/** Sigue un link corto de Google Maps (maps.app.goo.gl) hasta el link largo, que trae las coordenadas. */
+async function resolveMapsLink(raw) {
+  let url = String(raw || '').trim();
+  if (!/^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//.test(url)) throw new HttpError(400, 'Solo links cortos de Google Maps');
+  for (let i = 0; i < 5; i++) {
+    const r = await fetch(url, { redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0 (cumple-alma)' } });
+    const next = r.headers.get('location');
+    if (!next) break;
+    url = new URL(next, url).toString();
+    if (/google\.[a-z.]+\/maps/.test(url) && /@-?\d|[?&](q|ll|query)=-?\d|!3d-?\d/.test(url)) break;
+  }
+  return { url };
+}
+
 export default route({
-  GET: async () => {
+  GET: async (req) => {
+    const link = query(req).get('resolve');
+    if (link) {
+      requireAdmin(req);
+      return resolveMapsLink(link);
+    }
     const rows = await db()`select key, value from settings where key in ('event', 'cover', 'theme', 'whatsapp')`;
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     return {
@@ -55,6 +96,8 @@ export default route({
         time: /^\d{2}:\d{2}$/.test(e.time) ? e.time : '',
         place: text(e.place, 120),
         address: text(e.address, 250),
+        lat: coord(e.lat, 90),
+        lng: coord(e.lng, 180),
         dress: text(e.dress, 200),
         note: text(e.note, 600),
       };
@@ -73,7 +116,10 @@ export default route({
       await upsert('theme', out.theme);
     }
     if (b.whatsapp) {
-      out.whatsapp = { template: text(b.whatsapp.template, 1500) || DEFAULT_WHATSAPP.template };
+      out.whatsapp = {
+        template: text(b.whatsapp.template, 1500) || DEFAULT_WHATSAPP.template,
+        reminder: text(b.whatsapp.reminder, 1500) || DEFAULT_WHATSAPP.reminder,
+      };
       await upsert('whatsapp', out.whatsapp);
     }
     return out;

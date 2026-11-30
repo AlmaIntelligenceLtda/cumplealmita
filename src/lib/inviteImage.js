@@ -1,6 +1,7 @@
 // Dibuja la tarjeta de invitación (imagen para WhatsApp) en un <canvas>, con la foto de Alma.
 import { photoUrl } from './api.jsx';
 import { dateLabel } from './guest.js';
+import { evPoint } from './location.js';
 
 const W = 1080;
 const H = 1350;
@@ -12,19 +13,47 @@ const C = {
 const NAME_COLORS = [C.red, C.blue, C.purple, C.green, null, C.pink, C.red, C.blue, C.purple, C.green, C.orange];
 const DOTS = ['#FFD0D6', '#FFE89A', '#CDEBF2'];
 
-const loadImg = (src) =>
+const loadImg = (src, cors = false) =>
   new Promise((resolve) => {
     const i = new Image();
+    if (cors) i.crossOrigin = 'anonymous';
     i.onload = () => resolve(i);
     i.onerror = () => resolve(null);
     i.src = src;
   });
 
-/** Carga fuentes y la foto de Alma (llamar una vez antes de dibujar). */
-export async function loadInviteAssets(coverId) {
+/** Carga fuentes y la foto de Alma (y el mapa si se pasa el evento). Llamar una vez antes de dibujar. */
+export async function loadInviteAssets(coverId, ev = null) {
   await Promise.all(['400', '600', '700'].map((w) => document.fonts.load(`${w} 60px Fredoka`).catch(() => {})));
-  const photo = coverId ? await loadImg(photoUrl(coverId)) : null;
-  return { photo };
+  const [photo, map] = await Promise.all([coverId ? loadImg(photoUrl(coverId)) : null, ev ? loadMap(evPoint(ev)) : null]);
+  return { photo, map };
+}
+
+/** Arma un mapa (mosaico de OpenStreetMap) centrado en el punto de la fiesta. */
+const MAP_W = 940;
+const MAP_H = 440;
+async function loadMap(pt, z = 17) {
+  if (!pt) return null;
+  const n = 2 ** z;
+  const px = ((pt.lng + 180) / 360) * n * 256;
+  const rad = (pt.lat * Math.PI) / 180;
+  const py = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n * 256;
+  const x0 = px - MAP_W / 2;
+  const y0 = py - MAP_H / 2;
+  const tiles = [];
+  for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + MAP_W) / 256); tx++) {
+    for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + MAP_H) / 256); ty++) {
+      tiles.push(loadImg(`https://tile.openstreetmap.org/${z}/${((tx % n) + n) % n}/${ty}.png`, true).then((img) => ({ img, tx, ty })));
+    }
+  }
+  const loaded = await Promise.all(tiles);
+  if (loaded.some((t) => !t.img)) return null;
+  const cv = document.createElement('canvas');
+  cv.width = MAP_W;
+  cv.height = MAP_H;
+  const ctx = cv.getContext('2d');
+  for (const { img, tx, ty } of loaded) ctx.drawImage(img, tx * 256 - x0, ty * 256 - y0);
+  return cv;
 }
 
 const font = (weight, size) => `${weight} ${size}px ${FONT}`;
@@ -186,18 +215,7 @@ export function drawInvite(assets, ev, to = '') {
   ctx.textBaseline = 'alphabetic';
 
   // Fondo crema con lunares pastel
-  ctx.fillStyle = C.cream;
-  ctx.fillRect(0, 0, W, H);
-  let k = 0;
-  for (let y = 40; y < H; y += 92) {
-    for (let x = (y / 92) % 2 ? 46 : 92; x < W; x += 92) {
-      ctx.fillStyle = DOTS[k++ % DOTS.length];
-      ctx.beginPath();
-      ctx.arc(x, y, 10, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  bunting(ctx);
+  background(ctx);
 
   // Destinatario
   let y = 150;
@@ -310,8 +328,153 @@ export function drawInvite(assets, ev, to = '') {
   return cv;
 }
 
+function redPin(ctx, x, y, s = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(-6, -14, -24, -26, -24, -46);
+  ctx.arc(0, -46, 24, Math.PI, 0);
+  ctx.bezierCurveTo(24, -26, 6, -14, 0, 0);
+  ctx.fillStyle = '#E53935';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = '#8E1B1B';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.fillStyle = '#7A1212';
+  ctx.beginPath();
+  ctx.arc(0, -46, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function background(ctx) {
+  ctx.fillStyle = C.cream;
+  ctx.fillRect(0, 0, W, H);
+  let k = 0;
+  for (let y = 40; y < H; y += 92) {
+    for (let x = (y / 92) % 2 ? 46 : 92; x < W; x += 92) {
+      ctx.fillStyle = DOTS[k++ % DOTS.length];
+      ctx.beginPath();
+      ctx.arc(x, y, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  bunting(ctx);
+}
+
+/**
+ * Recordatorio días antes: "¡Faltan N días!", estado de confirmación y mapa con el pin rojo.
+ * @param {number} days  días que faltan
+ * @param {boolean} pending  true si aún no confirman
+ */
+export function drawReminder(assets, ev, to, days, pending) {
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.textAlign = 'center';
+  background(ctx);
+
+  // Destinatario
+  ctx.font = font(600, 36);
+  const label = `Para: ${to}`;
+  const tw = Math.min(ctx.measureText(label).width, 820) + 70;
+  roundRect(ctx, W / 2 - tw / 2, 102, tw, 66, 33);
+  ctx.fillStyle = C.purple;
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillText(label, W / 2, 147, 820);
+
+  // Título
+  const title = days <= 0 ? '¡Hoy es el cumple!' : days === 1 ? '¡Mañana es el cumple!' : `¡Faltan ${days} días!`;
+  let size = 120;
+  ctx.font = font(700, size);
+  while (ctx.measureText(title).width > W - 120) ctx.font = font(700, (size -= 4));
+  bubbleText(ctx, title, W / 2, 300, C.red, { lw: 16, off: 10 });
+
+  // Foto de Alma + nombre
+  photoFrame(ctx, assets.photo, 205, 468, 84);
+  ctx.textAlign = 'left';
+  ctx.font = font(600, 40);
+  ctx.fillStyle = C.ink;
+  ctx.fillText('para el cumpleaños de', 350, 440);
+  ctx.font = font(700, 74);
+  let x = 350;
+  [...'Alma Amelia'].forEach((ch, i) => {
+    if (ch !== ' ') bubbleText(ctx, ch, x, 518, NAME_COLORS[i] || C.red, { lw: 10, off: 6 });
+    x += ctx.measureText(ch).width;
+  });
+  ctx.textAlign = 'center';
+
+  // Estado de confirmación
+  const sy = 590;
+  roundRect(ctx, 70, sy, W - 140, 92, 46);
+  ctx.fillStyle = pending ? C.yellow : C.green;
+  ctx.fill();
+  ctx.font = font(700, 40);
+  ctx.fillStyle = pending ? C.ink : '#fff';
+  ctx.fillText(pending ? '⏳ ¡Aún no confirmas! Avísanos hoy 🙏' : '✅ ¡Asistencia confirmada! Te esperamos', W / 2, sy + 60, W - 200);
+
+  // Mapa con pin rojo
+  const my = 715;
+  const mx = (W - MAP_W) / 2;
+  ctx.save();
+  ctx.shadowColor = 'rgba(43,29,82,0.2)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  roundRect(ctx, mx - 10, my - 10, MAP_W + 20, MAP_H + 20, 34);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.restore();
+  ctx.save();
+  roundRect(ctx, mx, my, MAP_W, MAP_H, 26);
+  ctx.clip();
+  if (assets.map) {
+    ctx.drawImage(assets.map, mx, my);
+    redPin(ctx, mx + MAP_W / 2, my + MAP_H / 2, 1.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillRect(mx + MAP_W - 180, my + MAP_H - 28, 180, 28);
+    ctx.font = font(400, 18);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#555';
+    ctx.fillText('© OpenStreetMap', mx + MAP_W - 24, my + MAP_H - 8);
+    ctx.textAlign = 'center';
+  } else {
+    ctx.fillStyle = '#E3F4FD';
+    ctx.fillRect(mx, my, MAP_W, MAP_H);
+    redPin(ctx, W / 2, my + MAP_H / 2 + 20, 2);
+    ctx.font = font(600, 34);
+    ctx.fillStyle = C.ink;
+    ctx.fillText('Toca el link del mensaje para ver el mapa', W / 2, my + MAP_H - 50);
+  }
+  ctx.restore();
+
+  // Datos
+  const when = ev?.date ? dateLabel(ev) : 'Fecha por confirmar';
+  const whenTxt = when.charAt(0).toUpperCase() + when.slice(1) + (ev?.time ? ` · ${ev.time} hrs` : '');
+  let y = my + MAP_H + 66;
+  ctx.font = font(600, 36);
+  ctx.fillStyle = C.ink;
+  ctx.fillText(`📅  ${whenTxt}`, W / 2, y, W - 120);
+  y += 48;
+  ctx.fillText(`📍  ${ev?.place || ev?.address || 'Lugar por confirmar'}`, W / 2, y, W - 120);
+  if (ev?.place && ev?.address) {
+    y += 40;
+    ctx.font = font(400, 30);
+    ctx.fillStyle = C.soft;
+    ctx.fillText(ev.address, W / 2, y, W - 120);
+  }
+  return cv;
+}
+
 export const canvasToBlob = (cv, type = 'image/jpeg', q = 0.9) => new Promise((r) => cv.toBlob(r, type, q));
 
 /** Nombre de archivo amigable. */
-export const inviteFileName = (to) =>
-  `invitacion-alma${to ? '-' + to.toLowerCase().normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') : ''}.jpg`;
+export const inviteFileName = (to, prefix = 'invitacion-alma') =>
+  `${prefix}${to ? '-' + to.toLowerCase().normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') : ''}.jpg`;

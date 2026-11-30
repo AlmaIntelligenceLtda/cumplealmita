@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import MapEmbed, { mapsDirections, wazeLink } from './MapEmbed.jsx';
+import MapEmbed from './MapEmbed.jsx';
+import { evPoint, mapsDirections, wazeLink } from '../lib/location.js';
 
 function useNow(ms = 1000) {
   const [now, setNow] = useState(Date.now());
@@ -69,7 +70,7 @@ export default function EventInfo({ event: ev, error }) {
   const dateLabel = ev.date
     ? new Date(`${ev.date}T12:00`).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
     : 'Fecha por confirmar';
-  const mapQuery = ev.address || ev.place;
+  const mapQuery = evPoint(ev) || ev.address || ev.place;
 
   return (
     <section id="fiesta" className="section">
@@ -85,10 +86,10 @@ export default function EventInfo({ event: ev, error }) {
 
       {mapQuery && (
         <div className="map-wrap">
-          <MapEmbed query={mapQuery} />
+          <MapEmbed ev={ev} />
           <div className="row center wrap">
-            <a className="btn btn-blue" href={mapsDirections(mapQuery)} target="_blank" rel="noreferrer">🗺️ Cómo llegar (Google Maps)</a>
-            <a className="btn btn-purple" href={wazeLink(mapQuery)} target="_blank" rel="noreferrer">🚗 Abrir en Waze</a>
+            <a className="btn btn-blue" href={mapsDirections(ev)} target="_blank" rel="noreferrer">🗺️ Cómo llegar (Google Maps)</a>
+            <a className="btn btn-purple" href={wazeLink(ev)} target="_blank" rel="noreferrer">🚗 Abrir en Waze</a>
             {ev.date && <a className="btn btn-green" href={calendarLink(ev)} target="_blank" rel="noreferrer">📆 Agendar en Google Calendar</a>}
           </div>
         </div>

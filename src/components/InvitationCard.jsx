@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, photoUrl, useApi } from '../lib/api.jsx';
 import { ageLabel, dateLabel, plural, tally } from '../lib/guest.js';
 import { sfx } from '../lib/sfx.js';
-import MapEmbed, { mapsDirections, wazeLink } from './MapEmbed.jsx';
+import MapEmbed from './MapEmbed.jsx';
+import { evPoint, mapsDirections, wazeLink } from '../lib/location.js';
 import { calendarLink, Countdown } from './EventInfo.jsx';
 import ThemeCredits from './ThemeCredits.jsx';
 import Confetti from './Confetti.jsx';
@@ -51,7 +52,7 @@ export default function InvitationCard({ site, invite, error, onUpdated, onEnter
   const mascot = imgs.find((p) => p.id === theme.mascot) || imgs[0];
   const friends = imgs.filter((p) => p.id !== mascot?.id).slice(0, 4);
   const family = invite.type === 'family';
-  const mapQuery = ev.address || ev.place;
+  const mapQuery = evPoint(ev) || ev.address || ev.place;
   const allAnswered = invite.guests.every((g) => typeof answers[g.id] === 'boolean');
   const single = invite.guests.length === 1;
 
@@ -119,10 +120,10 @@ export default function InvitationCard({ site, invite, error, onUpdated, onEnter
 
         {mapQuery && (
           <div className="inv-map">
-            <MapEmbed query={mapQuery} height={230} />
+            <MapEmbed ev={ev} height={280} />
             <div className="row center wrap">
-              <a className="btn btn-small btn-blue" href={mapsDirections(mapQuery)} target="_blank" rel="noreferrer">🗺️ Cómo llegar</a>
-              <a className="btn btn-small btn-purple" href={wazeLink(mapQuery)} target="_blank" rel="noreferrer">🚗 Waze</a>
+              <a className="btn btn-small btn-blue" href={mapsDirections(ev)} target="_blank" rel="noreferrer">🗺️ Cómo llegar</a>
+              <a className="btn btn-small btn-purple" href={wazeLink(ev)} target="_blank" rel="noreferrer">🚗 Waze</a>
               {ev.date && <a className="btn btn-small btn-green" href={calendarLink(ev)} target="_blank" rel="noreferrer">📆 Agendar</a>}
             </div>
           </div>

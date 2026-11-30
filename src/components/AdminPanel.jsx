@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, photoUrl, refreshAll, useAdmin, useApi } from '../lib/api.jsx';
 import { compressImage } from '../lib/storage.js';
-import { ageLabel, dateLabel, fillTemplate, inviteLink, placeLabel, plural, tally, waPhone } from '../lib/guest.js';
-import MapEmbed from './MapEmbed.jsx';
+import { ageLabel, dateLabel, fillTemplate, inviteLink, joinNames, placeLabel, plural, tally, waPhone } from '../lib/guest.js';
+import LocationPicker from './LocationPicker.jsx';
+import { daysLabel, daysUntil, evPoint, geocode, mapsLink, parseCoords, wazeLink } from '../lib/location.js';
 import SendInvite from './SendInvite.jsx';
 
 const TABS = [
@@ -49,6 +50,7 @@ export default function AdminPanel({ site, onClose }) {
               ))}
             </nav>
             <div className="admin-body">
+              {site.data && tab !== 'difusion' && <ReminderBanner ev={site.data.event} onGo={() => setTab('difusion')} />}
               {!site.data ? (
                 <p className="muted center">Cargando…</p>
               ) : (
@@ -144,23 +146,63 @@ function whatsappText(site, item) {
   });
 }
 
-/** Botón "Enviar": abre la ventana con la imagen de la invitación y las opciones de WhatsApp. */
-function useInviteSender(site, onMarked) {
-  const [item, setItem] = useState(null);
-  const send = (it) => {
-    if (!waPhone(it.phone)) return alert(`${it.name} no tiene un WhatsApp válido. Agrégalo en la pestaña Invitados.`);
-    setItem(it);
+/** Estado de confirmación de una invitación (familia o persona). */
+function rsvpState(item) {
+  const c = item.covered;
+  const yes = c.filter((g) => g.attending === true);
+  return {
+    pending: c.some((g) => g.attending == null),
+    allNo: c.length > 0 && c.every((g) => g.attending === false),
+    yes,
   };
-  const modal = item ? (
-    <SendInvite
-      site={site}
-      item={item}
-      text={whatsappText(site, item)}
-      waUrl={`https://wa.me/${waPhone(item.phone)}?text=${encodeURIComponent(whatsappText(site, item))}`}
-      onMarked={onMarked}
-      onClose={() => setItem(null)}
-    />
-  ) : null;
+}
+
+function reminderText(site, item, days, tpl = site.data.whatsapp.reminder) {
+  const ev = site.data.event;
+  const st = rsvpState(item);
+  const family = !item.guest;
+  const link = inviteLink(item.inv.code);
+  const confirmacion = st.pending
+    ? (family
+        ? '🙏 *Aún no nos confirman cuántos vienen.* Estamos cerrando la lista para la comida, la torta y las sorpresas, ¡y no queremos que falte ni sobre nada!'
+        : '🙏 *Aún no nos confirmas si vienes.* Estamos cerrando la lista para la comida, la torta y las sorpresas, ¡y no queremos que falte ni sobre nada!') +
+      `\n👉 Confirma aquí en un minuto: ${link}`
+    : `✅ ¡Gracias por confirmar! Tenemos anotados a: *${joinNames(st.yes.map((g) => g.name.split(' ')[0]))}* 🎉\nSi algo cambia, avísanos aquí 👉 ${link}`;
+  return fillTemplate(tpl, {
+    nombre: item.guest ? item.name.split(' ')[0] : item.name,
+    dias: daysLabel(Math.max(0, days ?? 0)),
+    fecha: `${dateLabel(ev)}${ev.time ? `, ${ev.time} hrs` : ''}`,
+    lugar: placeLabel(ev),
+    maps: mapsLink(ev) || '(ubicación por confirmar)',
+    waze: wazeLink(ev) || '(ubicación por confirmar)',
+    link,
+    confirmacion,
+  });
+}
+
+/** Botón "Enviar": abre la ventana con la imagen (invitación o recordatorio) y las opciones de WhatsApp. */
+function useInviteSender(site, onMarked) {
+  const [state, setState] = useState(null); // { item, reminder }
+  const send = (it, reminder = null) => {
+    if (!waPhone(it.phone)) return alert(`${it.name} no tiene un WhatsApp válido. Agrégalo en la pestaña Invitados.`);
+    setState({ item: it, reminder });
+  };
+  let modal = null;
+  if (state) {
+    const { item, reminder } = state;
+    const text = reminder ? reminderText(site, item, reminder.days) : whatsappText(site, item);
+    modal = (
+      <SendInvite
+        site={site}
+        item={item}
+        text={text}
+        reminder={reminder}
+        waUrl={`https://wa.me/${waPhone(item.phone)}?text=${encodeURIComponent(text)}`}
+        onMarked={onMarked}
+        onClose={() => setState(null)}
+      />
+    );
+  }
   return [send, modal];
 }
 
@@ -168,6 +210,7 @@ function InviteStatus({ inv }) {
   return (
     <span className="inv-status">
       <span className={`st-chip ${inv.sent_at ? 'on' : ''}`}>{inv.sent_at ? '📤 Enviada' : '✉️ Sin enviar'}</span>
+      {inv.reminded_at && <span className="st-chip on">⏰ Recordada</span>}
       {inv.opened_at && <span className="st-chip on blue">👀 Abierta</span>}
       {inv.responded_at && <span className="st-chip on green">✅ Respondió</span>}
     </span>
@@ -187,8 +230,8 @@ function TabInvitados({ site }) {
   const t = tally(all);
   const shown = families.filter((f) => !q || `${f.name} ${f.guests.map((g) => g.name).join(' ')}`.toLowerCase().includes(q.toLowerCase()));
 
-  const markSent = (id, sent_at) =>
-    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at } : i)) })) }));
+  const markSent = (id, row) =>
+    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at: row.sent_at, reminded_at: row.reminded_at } : i)) })) }));
   const [sendInvite, sendModal] = useInviteSender(site, markSent);
 
   const remove = async (f) => {
@@ -407,14 +450,14 @@ function TabDifusion({ site }) {
   const shown = items.filter((i) => (filter === 'pendientes' ? !i.inv.sent_at : filter === 'enviadas' ? i.inv.sent_at : true));
   const preview = items[0] || null;
 
-  const markSent = (id, sent_at) =>
-    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at } : i)) })) }));
+  const markSent = (id, row) =>
+    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at: row.sent_at, reminded_at: row.reminded_at } : i)) })) }));
 
   const [send, sendModal] = useInviteSender(site, markSent);
-  const unmark = async (it) => {
+  const unmark = async (it, kind = 'invite') => {
     try {
-      const { invitation } = await api('invitations', { method: 'POST', body: { id: it.inv.id, sent: false } });
-      markSent(it.inv.id, invitation.sent_at);
+      const { invitation } = await api('invitations', { method: 'POST', body: { id: it.inv.id, sent: false, kind } });
+      markSent(it.inv.id, invitation);
     } catch (e) {
       flash('❌ ' + e.message);
     }
@@ -441,6 +484,8 @@ function TabDifusion({ site }) {
   return (
     <>
       {sendModal}
+      <ReminderCard site={site} items={items} send={send} unmark={unmark} />
+
       <div className="card">
         <h3 className="adm-h">💬 Difusión por WhatsApp</h3>
         <p className="muted">
@@ -504,6 +549,132 @@ function TabDifusion({ site }) {
   );
 }
 
+/* ---------- Recordatorio de confirmación (desde 3 días antes) ---------- */
+const REMIND_FROM = 3;
+
+function ReminderBanner({ ev, onGo }) {
+  const days = daysUntil(ev);
+  if (days == null || days < 0 || days > REMIND_FROM) return null;
+  return (
+    <div className="remind-banner">
+      <span>⏰ {days === 0 ? '¡Hoy es el cumple!' : `¡Faltan ${daysLabel(days)}!`} Envía el recordatorio a quienes aún no confirman.</span>
+      <button className="btn btn-small btn-yellow" onClick={onGo}>Ir al recordatorio →</button>
+    </div>
+  );
+}
+
+function ReminderCard({ site, items, send, unmark }) {
+  const ev = site.data.event;
+  const days = daysUntil(ev);
+  const [filter, setFilter] = useState('pendientes');
+  const [tpl, setTpl] = useState(site.data.whatsapp.reminder);
+  const [msg, flash] = useFlash();
+  const active = days != null && days >= 0 && days <= REMIND_FROM;
+  const opens = ev.date ? new Date(new Date(`${ev.date}T12:00`).getTime() - REMIND_FROM * 86400000) : null;
+
+  // Solo invitaciones donde alguien podría venir (si todos dijeron que no, no se molesta)
+  const list = items.map((it) => ({ ...it, st: rsvpState(it) })).filter((it) => !it.st.allNo);
+  const pend = list.filter((it) => it.st.pending);
+  const conf = list.filter((it) => !it.st.pending);
+  const groups = { pendientes: pend, confirmados: conf, todas: list };
+  const shown = groups[filter];
+  const next = pend.find((it) => !it.inv.reminded_at && waPhone(it.phone));
+  const remindedPend = pend.filter((it) => it.inv.reminded_at).length;
+  const pendPeople = pend.reduce((a, it) => a + it.covered.filter((g) => g.attending == null).length, 0);
+
+  const go = (it) => send(it, { days: Math.max(0, days ?? REMIND_FROM), pending: rsvpState(it).pending });
+
+  const saveTpl = async () => {
+    try {
+      await saveSettings(site, 'whatsapp', { reminder: tpl });
+      flash('✅ Mensaje de recordatorio guardado');
+    } catch (e) {
+      flash('❌ ' + e.message);
+    }
+  };
+
+  const sample = pend[0] || list[0];
+
+  return (
+    <div className={`card remind-card ${active ? 'on' : ''}`}>
+      <h3 className="adm-h">⏰ Recordatorio de confirmación + ubicación</h3>
+      {days == null ? (
+        <p className="warn">Primero define la fecha de la fiesta en la pestaña <b>Fiesta</b>.</p>
+      ) : days < 0 ? (
+        <p className="muted">La fiesta ya pasó 🎉</p>
+      ) : active ? (
+        <p>
+          <b>{days === 0 ? '¡Es hoy!' : `¡Faltan ${daysLabel(days)}!`}</b> Insiste a cada familia que no ha confirmado para cerrar la lista y no comprar de más.
+          El mensaje lleva una imagen con el <b>mapa y el pin rojo</b>, y los links de Google Maps y Waze.
+        </p>
+      ) : (
+        <p className="muted">
+          Faltan {daysLabel(days)}. El recordatorio se recomienda desde el <b className="cap">{opens.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })}</b> (3 días antes),
+          pero puedes enviarlo cuando quieras.
+        </p>
+      )}
+      {!evPoint(ev) && <p className="warn small">⚠️ La ubicación no tiene pin: fíjalo en la pestaña <b>Ubicación</b> para que Waze y Google Maps lleguen al lugar exacto.</p>}
+
+      <div className="totals three">
+        <div className="tot c0"><b>{pend.length}</b><span>sin confirmar ({pendPeople} personas)</span></div>
+        <div className="tot c3"><b>{remindedPend}</b><span>ya recordadas</span></div>
+        <div className="tot c2"><b>{conf.length}</b><span>confirmadas</span></div>
+      </div>
+
+      <div className="row center">
+        <button className="btn btn-big btn-yellow" disabled={!next} onClick={() => go(next)}>
+          {next ? `⏰ Recordar a la siguiente: ${next.name}` : pend.length ? '✅ Todas las pendientes ya fueron recordadas' : '🎉 ¡Todos confirmaron!'}
+        </button>
+      </div>
+
+      <div className="row wrap center">
+        {[['pendientes', `⏳ Sin confirmar (${pend.length})`], ['confirmados', `✅ Confirmadas (${conf.length})`], ['todas', `Todas (${list.length})`]].map(([id, l]) => (
+          <button key={id} className={`chip ${filter === id ? 'on' : ''}`} style={{ '--c': '#2b1d52' }} onClick={() => setFilter(id)}>{l}</button>
+        ))}
+      </div>
+      {filter === 'confirmados' && <p className="muted small center">A los confirmados también puedes mandarles el recordatorio con la ubicación (opcional).</p>}
+      {shown.length === 0 && <p className="muted center">Nada por aquí.</p>}
+      <div className="inv-rows">
+        {shown.map((it) => (
+          <div key={it.inv.id} className="inv-row">
+            <div className="inv-row-info">
+              <b>{it.st.pending ? '⏳' : '✅'} {it.name}</b>
+              <span className="muted small">
+                {it.st.pending
+                  ? `${it.covered.filter((g) => g.attending == null).length} de ${it.covered.length} sin responder`
+                  : `${it.st.yes.length} ${it.st.yes.length === 1 ? 'viene' : 'vienen'}`}
+              </span>
+              <span className={waPhone(it.phone) ? 'muted small' : 'warn small'}>{waPhone(it.phone) ? `📱 ${it.phone}` : '⚠️ Sin WhatsApp'}</span>
+              {it.inv.reminded_at && <span className="st-chip on">⏰ Recordada {new Date(it.inv.reminded_at).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</span>}
+            </div>
+            <div className="inv-row-btns">
+              <button className="btn btn-small btn-yellow" disabled={!waPhone(it.phone)} onClick={() => go(it)}>⏰ {it.inv.reminded_at ? 'Recordar otra vez' : 'Recordar'}</button>
+              {it.inv.reminded_at && <button className="btn btn-small btn-ghost" title="Marcar como no recordada" onClick={() => unmark(it, 'reminder')}>↺</button>}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <details className="remind-tpl">
+        <summary>✍️ Editar mensaje del recordatorio</summary>
+        <p className="muted small">
+          Usa <code>{'{nombre}'}</code>, <code>{'{dias}'}</code>, <code>{'{fecha}'}</code>, <code>{'{lugar}'}</code>, <code>{'{maps}'}</code>, <code>{'{waze}'}</code>, <code>{'{link}'}</code> y <code>{'{confirmacion}'}</code>
+          (este último cambia solo: a quienes no confirman les pide confirmar; a los confirmados les agradece).
+        </p>
+        <textarea rows={9} maxLength={1500} value={tpl} onChange={(e) => setTpl(e.target.value)} />
+        {sample && (
+          <div className="wa-preview">
+            <small>Vista previa ({sample.name}):</small>
+            <div className="wa-bubble">{reminderText(site, sample, days, tpl)}</div>
+          </div>
+        )}
+        <div className="row center"><button className="btn btn-green" onClick={saveTpl}>💾 Guardar mensaje</button></div>
+      </details>
+      <Flash msg={msg} />
+    </div>
+  );
+}
+
 /* ---------- Fiesta ---------- */
 function TabFiesta({ site }) {
   const [d, setD] = useState(site.data.event);
@@ -543,39 +714,131 @@ function TabFiesta({ site }) {
 function TabUbicacion({ site }) {
   const ev = site.data.event;
   const [d, setD] = useState({ place: ev.place, address: ev.address });
-  const [preview, setPreview] = useState(ev.address || ev.place);
+  const [point, setPoint] = useState(evPoint(ev));
+  const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [searchMsg, setSearchMsg] = useState('');
+  const [paste, setPaste] = useState('');
   const [msg, flash] = useFlash();
+  const typed = useRef(false);
+
+  // Detecta la dirección automáticamente mientras se escribe (y pone el pin rojo)
+  useEffect(() => {
+    if (!typed.current) return;
+    const q = [d.address, d.address ? '' : d.place].filter(Boolean).join(' ').trim();
+    if (q.length < 6) return;
+    const coords = parseCoords(q);
+    if (coords) {
+      setPoint(coords);
+      setResults([]);
+      setSearchMsg('📌 Coordenadas detectadas.');
+      return;
+    }
+    const ctl = new AbortController();
+    const t = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const r = await geocode(q, { signal: ctl.signal });
+        setResults(r);
+        if (r[0]) {
+          setPoint({ lat: r[0].lat, lng: r[0].lng });
+          setSearchMsg('📌 Pin ubicado automáticamente. Revisa que esté en la puerta correcta; si no, arrástralo o elige otra sugerencia.');
+        } else setSearchMsg('🤔 No encontramos esa dirección. Agrega la comuna, pega el link de Google Maps o toca el mapa para poner el pin.');
+      } catch (e) {
+        if (e.name !== 'AbortError') setSearchMsg('❌ ' + e.message);
+      } finally {
+        setSearching(false);
+      }
+    }, 900);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+    };
+  }, [d.address, d.place]);
+
+  const edit = (k) => (e) => {
+    typed.current = true;
+    setD({ ...d, [k]: e.target.value });
+  };
+
+  const onPaste = async (v) => {
+    setPaste(v);
+    let c = parseCoords(v);
+    if (!c && /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//.test(v.trim())) {
+      setSearchMsg('🔎 Leyendo el link de Google Maps…');
+      try {
+        const { url } = await api(`event?resolve=${encodeURIComponent(v.trim())}`);
+        c = parseCoords(url);
+        // Algunos links cortos llevan solo el nombre del lugar: lo buscamos
+        const name = !c && (/\/place\/([^/@]+)/.exec(url)?.[1] || new URL(url).searchParams.get('q'));
+        if (name) c = (await geocode(decodeURIComponent(name).replace(/\+/g, ' ')))[0] || null;
+      } catch {
+        c = null;
+      }
+    }
+    if (c) {
+      setPoint(c);
+      setSearchMsg('📌 Ubicación tomada del link/coordenadas. Revisa el pin y guarda.');
+    } else if (v.trim()) setSearchMsg('🤔 No pudimos sacar la ubicación de ese texto. En Google Maps mantén presionado el lugar y copia las coordenadas que aparecen.');
+  };
 
   const save = async (e) => {
     e.preventDefault();
+    if (!point && !confirm('No hay pin en el mapa: Waze y Google Maps podrían no encontrar el lugar. ¿Guardar igual?')) return;
     try {
-      await saveSettings(site, 'event', d);
-      setPreview(d.address || d.place);
-      flash('✅ Ubicación guardada. ¡Ya se ve en el mapa de las invitaciones!');
+      await saveSettings(site, 'event', { ...d, lat: point?.lat ?? null, lng: point?.lng ?? null });
+      flash('✅ Ubicación guardada. Las invitaciones ya muestran el pin rojo y los links exactos.');
     } catch (er) {
       flash('❌ ' + er.message);
     }
   };
 
+  const draft = { ...ev, ...d, lat: point?.lat ?? null, lng: point?.lng ?? null };
+
   return (
     <form className="card form" onSubmit={save}>
       <h3 className="adm-h">📍 Ubicación de la fiesta</h3>
       <div className="form-grid">
-        <label>Nombre del lugar<input maxLength={120} value={d.place} onChange={(e) => setD({ ...d, place: e.target.value })} placeholder="Ej: Casa de los abuelos / Salón Mágico" /></label>
+        <label>Nombre del lugar<input maxLength={120} value={d.place} onChange={edit('place')} placeholder="Ej: Casa de los abuelos / Salón Mágico" /></label>
         <label>
-          Dirección exacta
-          <input maxLength={250} value={d.address} onChange={(e) => setD({ ...d, address: e.target.value })} onBlur={() => setPreview(d.address || d.place)} placeholder="Av. Siempre Viva 742, Providencia, Santiago" />
+          Dirección
+          <input maxLength={250} value={d.address} onChange={edit('address')} placeholder="Ej: Av. Siempre Viva 742, Puente Alto" />
         </label>
       </div>
-      <p className="muted small">Tip: escribe calle, número y comuna. También puedes pegar coordenadas (ej: <code>-33.4372, -70.6506</code>).</p>
-      <div className="row center wrap">
-        <button type="button" className="btn btn-small btn-ghost" onClick={() => setPreview(d.address || d.place)}>👀 Ver en el mapa</button>
-        <button className="btn btn-green">💾 Guardar ubicación</button>
-      </div>
+      <p className="muted small">
+        Escribe calle, número y comuna: el pin rojo se ubica solo. {searching && <b>Buscando…</b>}
+      </p>
+
+      {results.length > 1 && (
+        <div className="loc-results">
+          <small className="muted">¿No es ahí? Elige otra coincidencia:</small>
+          {results.map((r, i) => (
+            <button type="button" key={i} className={`loc-res ${point && Math.abs(point.lat - r.lat) < 1e-6 && Math.abs(point.lng - r.lng) < 1e-6 ? 'on' : ''}`} onClick={() => setPoint({ lat: r.lat, lng: r.lng })}>
+              📍 {r.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <LocationPicker point={point} onChange={(p) => { setPoint(p); setSearchMsg('📌 Pin ajustado a mano.'); }} />
+      <p className={`small ${point ? 'muted' : 'warn'}`} style={{ marginTop: 6 }}>
+        {searchMsg || (point ? '📌 Arrastra el pin rojo o toca el mapa para ajustar la entrada exacta.' : '⚠️ Aún no hay pin: escribe la dirección o toca el mapa.')}
+        {point && <span className="loc-coords"> · {point.lat.toFixed(6)}, {point.lng.toFixed(6)}</span>}
+      </p>
+
+      <details className="loc-paste">
+        <summary>¿Tienes el link de Google Maps o coordenadas? Pégalo aquí</summary>
+        <input value={paste} onChange={(e) => onPaste(e.target.value)} placeholder="https://www.google.com/maps/place/…/@-33.43,-70.65,17z  ó  -33.4372, -70.6506" />
+      </details>
+
+      {point && (
+        <div className="row center wrap">
+          <a className="btn btn-small btn-blue" href={mapsLink(draft)} target="_blank" rel="noreferrer">🧪 Probar en Google Maps</a>
+          <a className="btn btn-small btn-purple" href={wazeLink(draft)} target="_blank" rel="noreferrer">🧪 Probar en Waze</a>
+        </div>
+      )}
+      <div className="row center"><button className="btn btn-green">💾 Guardar ubicación</button></div>
       <Flash msg={msg} />
-      <div style={{ marginTop: 14 }}>
-        {preview ? <MapEmbed query={preview} height={300} /> : <p className="muted center">Escribe una dirección para ver el mapa.</p>}
-      </div>
     </form>
   );
 }
