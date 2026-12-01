@@ -358,3 +358,8 @@
 .shop-line.sel { background: #effbe5; }
 .rc-mark { justify-content: center; gap: 8px; }
 .rc-mark input { width: 20px; height: 20px; accent-color: var(--green); }
+
+/* Selector de unidad */
+.unit-pick { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.unit-pick select { width: 100%; min-width: 0; border: 2px solid #e7e0ff; border-radius: 14px; padding: 10px 8px; font-size: 15px; background: #fcfbff; color: var(--ink); }
+.ing-row .unit-pick select { padding: 8px 6px; }

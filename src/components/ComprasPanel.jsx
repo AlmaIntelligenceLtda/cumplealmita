@@ -48,7 +48,7 @@ function needOf(it, people) {
 
 /* Lista base para un cóctel de cumpleaños infantil (precios en 0 para completar). */
 const STARTER = [
-  { name: 'Torta de cumpleaños', category: 'torta', kind: 'product', qty: 1, unit: 'torta', yields: 30, per_person: 1 },
+  { name: 'Torta de cumpleaños', category: 'torta', kind: 'product', qty: 1, unit: 'un', yields: 30, per_person: 1 },
   { name: 'Velas y vela número 2', category: 'torta', kind: 'product', qty: 1, unit: 'set' },
   { name: 'Empanaditas de queso cóctel', category: 'salado', kind: 'product', qty: 50, unit: 'un', per_person: 2 },
   {
@@ -66,7 +66,7 @@ const STARTER = [
       { name: 'Tomates cherry', qty: 0.5, unit: 'kg' },
       { name: 'Queso mozzarella / bocconcino', qty: 0.5, unit: 'kg' },
       { name: 'Albahaca', qty: 1, unit: 'atado' },
-      { name: 'Palitos de brocheta', qty: 1, unit: 'paq' },
+      { name: 'Palitos de brocheta', qty: 1, unit: 'paquete' },
     ],
   },
   { name: 'Papas fritas y snacks', category: 'salado', kind: 'product', qty: 4, unit: 'bolsa' },
@@ -76,7 +76,7 @@ const STARTER = [
       { name: 'Frutillas', qty: 1, unit: 'kg' },
       { name: 'Uvas', qty: 1, unit: 'kg' },
       { name: 'Melón', qty: 1, unit: 'un' },
-      { name: 'Palitos de brocheta', qty: 1, unit: 'paq' },
+      { name: 'Palitos de brocheta', qty: 1, unit: 'paquete' },
     ],
   },
   {
@@ -86,13 +86,13 @@ const STARTER = [
       { name: 'Huevos', qty: 6, unit: 'un' },
       { name: 'Azúcar', qty: 1, unit: 'kg' },
       { name: 'Mantequilla', qty: 250, unit: 'g' },
-      { name: 'Pirotines', qty: 1, unit: 'paq' },
+      { name: 'Pirotines', qty: 1, unit: 'paquete' },
     ],
   },
-  { name: 'Jugos', category: 'bebidas', kind: 'product', qty: 6, unit: 'litro', per_person: 0.4, audience: 'all' },
-  { name: 'Bebidas', category: 'bebidas', kind: 'product', qty: 4, unit: 'botella 3 L' },
+  { name: 'Jugos', category: 'bebidas', kind: 'product', qty: 6, unit: 'L', per_person: 0.4, audience: 'all' },
+  { name: 'Bebidas 3 L', category: 'bebidas', kind: 'product', qty: 4, unit: 'botella' },
   { name: 'Agua mineral', category: 'bebidas', kind: 'product', qty: 4, unit: 'botella' },
-  { name: 'Globos de colores', category: 'decoracion', kind: 'product', qty: 1, unit: 'bolsa 50' },
+  { name: 'Globos de colores (bolsa de 50)', category: 'decoracion', kind: 'product', qty: 1, unit: 'bolsa' },
   { name: 'Bolsitas sorpresa', category: 'cotillon', kind: 'product', qty: 15, unit: 'un', per_person: 1, audience: 'kids' },
   { name: 'Vasos, platos y servilletas', category: 'desechables', kind: 'product', qty: 1, unit: 'set' },
 ];
@@ -345,7 +345,8 @@ function ShoppingList({ items, onToggle, flash }) {
           ? (it.ingredients || []).map((x, i) => ({ name: x.name, qty: toNum(x.qty), unit: x.unit, price: toNum(x.price), bought: x.bought, ref: [it.id, i], for: it.name }))
           : [{ name: it.name, qty: toNum(it.qty), unit: it.unit, price: costOf(it).total, bought: it.bought, ref: [it.id, null], for: null }];
       for (const e of entries) {
-        const key = `${(it.store || '').toLowerCase()}|${e.name.trim().toLowerCase()}|${(e.unit || '').toLowerCase()}`;
+        e.unit = normUnit(e.unit);
+        const key = `${(it.store || '').toLowerCase()}|${e.name.trim().toLowerCase()}|${e.unit.toLowerCase()}`;
         const cur = map.get(key);
         if (cur) {
           cur.qty += e.qty;
@@ -420,8 +421,59 @@ function ShoppingList({ items, onToggle, flash }) {
   );
 }
 
+/* ---------- Unidades (gramaje) ---------- */
+export const UNITS = [
+  ['Peso', [['g', 'g (gramos)'], ['kg', 'kg (kilos)']]],
+  ['Volumen', [['ml', 'ml (mililitros)'], ['cc', 'cc'], ['L', 'L (litros)']]],
+  ['Unidades', [['un', 'unidad(es)'], ['docena', 'docena'], ['par', 'par']]],
+  ['Envases', [['paquete', 'paquete'], ['bolsa', 'bolsa'], ['caja', 'caja'], ['botella', 'botella'], ['lata', 'lata'], ['frasco', 'frasco'], ['bandeja', 'bandeja'], ['malla', 'malla'], ['sobre', 'sobre']]],
+  ['Cocina', [['taza', 'taza'], ['cda', 'cucharada'], ['cdta', 'cucharadita'], ['atado', 'atado'], ['diente', 'diente'], ['pizca', 'pizca']]],
+  ['Fiesta', [['porción', 'porción'], ['set', 'set'], ['rollo', 'rollo']]],
+];
+const UNIT_SET = new Set(UNITS.flatMap(([, us]) => us.map(([v]) => v)));
+const UNIT_ALIAS = {
+  gr: 'g', grs: 'g', gramo: 'g', gramos: 'g', kilo: 'kg', kilos: 'kg', kgs: 'kg', lt: 'L', lts: 'L', l: 'L', litro: 'L', litros: 'L',
+  ml: 'ml', cc: 'cc', u: 'un', und: 'un', unid: 'un', unidad: 'un', unidades: 'un', paq: 'paquete', pqte: 'paquete', torta: 'un',
+};
+/** Pasa variantes escritas a mano (gr, litro, paq…) a la unidad de la lista. */
+export const normUnit = (u) => {
+  const t = String(u || '').trim();
+  return UNIT_ALIAS[t.toLowerCase()] || t;
+};
+
+function UnitSelect({ value, onChange, fallback = 'un' }) {
+  const v = normUnit(value);
+  const [otherPicked, setCustom] = useState(false);
+  // Con valor: es "otra" si no está en la lista. Vacío: solo si eligieron "Otra…" y aún no escriben.
+  const custom = v ? !UNIT_SET.has(v) : otherPicked;
+  return (
+    <span className="unit-pick">
+      <select
+        value={custom ? '__otra' : v || fallback}
+        onChange={(e) => {
+          if (e.target.value === '__otra') {
+            setCustom(true);
+            onChange('');
+          } else {
+            setCustom(false);
+            onChange(e.target.value);
+          }
+        }}
+      >
+        {UNITS.map(([group, us]) => (
+          <optgroup key={group} label={group}>
+            {us.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+          </optgroup>
+        ))}
+        <option value="__otra">✏️ Otra…</option>
+      </select>
+      {custom && <input autoFocus maxLength={20} value={value} placeholder="Escribe la unidad" onChange={(e) => onChange(e.target.value)} />}
+    </span>
+  );
+}
+
 /* ---------- Editor de producto / receta ---------- */
-const emptyIng = () => ({ name: '', qty: '', unit: '', price: '', bought: false });
+const emptyIng = () => ({ name: '', qty: '', unit: 'un', price: '', bought: false });
 
 function ItemEditor({ initial, people, onSaved, onCancel }) {
   const isNew = !initial.id;
@@ -429,7 +481,14 @@ function ItemEditor({ initial, people, onSaved, onCancel }) {
     name: '', category: initial.kind === 'recipe' ? 'salado' : 'torta', kind: 'product', qty: 1, unit: 'un', unit_price: '',
     ingredients: [emptyIng(), emptyIng(), emptyIng()], labor: '', yields: '', per_person: '', audience: 'all', store: '', note: '', bought: false,
     ...initial,
-    ...(initial.id ? { yields: initial.yields ?? '', per_person: initial.per_person ?? '', ingredients: initial.ingredients?.length ? initial.ingredients : [emptyIng()] } : {}),
+    ...(initial.id
+      ? {
+          unit: normUnit(initial.unit) || 'un',
+          yields: initial.yields ?? '',
+          per_person: initial.per_person ?? '',
+          ingredients: initial.ingredients?.length ? initial.ingredients.map((x) => ({ ...x, unit: normUnit(x.unit) || 'un' })) : [emptyIng()],
+        }
+      : {}),
   }));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -479,7 +538,7 @@ function ItemEditor({ initial, people, onSaved, onCancel }) {
       {!isRecipe ? (
         <div className="form-grid">
           <label>Cantidad<input inputMode="decimal" value={f.qty} onChange={(e) => set({ qty: e.target.value })} /></label>
-          <label>Unidad<input maxLength={20} value={f.unit} onChange={(e) => set({ unit: e.target.value })} placeholder="un, kg, bolsa, litro…" /></label>
+          <label>Unidad<UnitSelect value={f.unit} onChange={(unit) => set({ unit })} /></label>
           <label>Precio unitario ($)<input inputMode="numeric" value={f.unit_price} onChange={(e) => set({ unit_price: e.target.value.replace(/\D/g, '') })} placeholder="0" /></label>
           <label>Rinde (porciones, opcional)<input inputMode="numeric" value={f.yields} onChange={(e) => set({ yields: e.target.value.replace(/\D/g, '') })} placeholder={`= cantidad (${toNum(f.qty)})`} /></label>
         </div>
@@ -493,7 +552,7 @@ function ItemEditor({ initial, people, onSaved, onCancel }) {
               <div key={i} className="ing-row">
                 <input maxLength={80} value={x.name} placeholder="Ej: Pan de cóctel" onChange={(e) => setIng(i, { name: e.target.value })} />
                 <input inputMode="decimal" value={x.qty} placeholder="1" onChange={(e) => setIng(i, { qty: e.target.value })} />
-                <input maxLength={20} value={x.unit} placeholder="kg" onChange={(e) => setIng(i, { unit: e.target.value })} />
+                <UnitSelect value={x.unit} onChange={(unit) => setIng(i, { unit })} />
                 <input inputMode="numeric" value={x.price} placeholder="0" onChange={(e) => setIng(i, { price: e.target.value.replace(/\D/g, '') })} />
                 <button type="button" className="kid-del" onClick={() => set({ ingredients: f.ingredients.filter((_, j) => j !== i) })} aria-label="Quitar">✕</button>
               </div>
