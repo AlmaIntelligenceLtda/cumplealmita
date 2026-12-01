@@ -2,7 +2,7 @@ import { db, HttpError, int, newId, query, readBody, requireAdmin, route, text }
 
 /* Compras y presupuesto del cóctel (solo organizador) */
 
-const CATEGORIES = ['torta', 'salado', 'dulce', 'bebidas', 'decoracion', 'cotillon', 'desechables', 'otros'];
+const CATEGORIES = ['lugar', 'servicios', 'torta', 'salado', 'dulce', 'bebidas', 'decoracion', 'cotillon', 'desechables', 'otros'];
 
 const num = (v, max = 1e6) => {
   const n = Number(String(v ?? '').replace(',', '.'));
@@ -12,7 +12,8 @@ const optNum = (v, max) => (v === '' || v == null ? null : num(v, max));
 const money = (v) => int(v, 0, 100_000_000);
 
 function parseItem(b) {
-  const kind = b.kind === 'recipe' ? 'recipe' : 'product';
+  const kind = ['recipe', 'service'].includes(b.kind) ? b.kind : 'product';
+  const free = kind === 'service' && !!b.free;
   const ingredients =
     kind === 'recipe'
       ? (Array.isArray(b.ingredients) ? b.ingredients : [])
@@ -26,13 +27,21 @@ function parseItem(b) {
           }))
           .filter((x) => x.name)
       : [];
+  const extras =
+    kind === 'service'
+      ? (Array.isArray(b.extras) ? b.extras : [])
+          .slice(0, 30)
+          .map((x) => ({ name: text(x?.name, 80), price: money(x?.price), paid: !!x?.paid }))
+          .filter((x) => x.name)
+      : [];
+  const unitPrice = kind === 'product' || (kind === 'service' && !free) ? money(b.unit_price) : 0;
   return {
     name: text(b.name, 100, { required: true, field: 'el nombre' }),
     category: CATEGORIES.includes(b.category) ? b.category : 'otros',
     kind,
     qty: kind === 'product' ? num(b.qty, 1e5) : 1,
     unit: text(b.unit, 20) || 'un',
-    unit_price: kind === 'product' ? money(b.unit_price) : 0,
+    unit_price: unitPrice,
     ingredients,
     labor: kind === 'recipe' ? money(b.labor) : 0,
     yields: b.yields === '' || b.yields == null ? null : int(b.yields, 0, 100000),
@@ -41,24 +50,42 @@ function parseItem(b) {
     store: text(b.store, 80),
     note: text(b.note, 400),
     bought: !!b.bought,
+    free,
+    deposit: kind === 'service' && !free ? Math.min(money(b.deposit), unitPrice) : 0,
+    extras,
+    contact: kind === 'service' ? text(b.contact, 200) : '',
   };
 }
 
 async function list() {
   return db()`select id, name, category, kind, qty, unit, unit_price, ingredients, labor, yields, per_person, audience,
-    store, note, bought, position from purchases order by position asc, created_at asc`;
+    store, note, bought, free, deposit, extras, contact, position from purchases order by position asc, created_at asc`;
 }
 
 async function insert(it, position) {
-  await db()`insert into purchases (id, name, category, kind, qty, unit, unit_price, ingredients, labor, yields, per_person, audience, store, note, bought, position)
+  await db()`insert into purchases (id, name, category, kind, qty, unit, unit_price, ingredients, labor, yields, per_person, audience, store, note, bought, free, deposit, extras, contact, position)
     values (${newId()}, ${it.name}, ${it.category}, ${it.kind}, ${it.qty}, ${it.unit}, ${it.unit_price}, ${JSON.stringify(it.ingredients)}::jsonb,
-      ${it.labor}, ${it.yields}, ${it.per_person}, ${it.audience}, ${it.store}, ${it.note}, ${it.bought}, ${position})`;
+      ${it.labor}, ${it.yields}, ${it.per_person}, ${it.audience}, ${it.store}, ${it.note}, ${it.bought},
+      ${it.free}, ${it.deposit}, ${JSON.stringify(it.extras)}::jsonb, ${it.contact}, ${position})`;
 }
 
 /** Marca un ítem (o un ingrediente de una receta) como comprado / pendiente. */
 export async function setBought(id, bought, ingredient = null) {
-  const [row] = await db()`select kind, ingredients from purchases where id = ${id}`;
+  const [row] = await db()`select kind, ingredients, extras from purchases where id = ${id}`;
   if (!row) return false;
+  if (row.kind === 'service') {
+    // ingredient = índice de un costo extra; sin índice = pago total del servicio/lugar (incluye extras)
+    const ex = Array.isArray(row.extras) ? row.extras : [];
+    if (ingredient != null) {
+      const i = Number(ingredient);
+      if (ex[i]) ex[i] = { ...ex[i], paid: bought };
+      await db()`update purchases set extras = ${JSON.stringify(ex)}::jsonb where id = ${id}`;
+    } else {
+      const next = ex.map((x) => ({ ...x, paid: bought }));
+      await db()`update purchases set extras = ${JSON.stringify(next)}::jsonb, bought = ${bought} where id = ${id}`;
+    }
+    return true;
+  }
   const ing = Array.isArray(row.ingredients) ? row.ingredients : [];
   if (row.kind === 'recipe' && ingredient != null) {
     const i = Number(ingredient);
@@ -99,7 +126,8 @@ export default route({
     const rows = await db()`update purchases set name = ${it.name}, category = ${it.category}, kind = ${it.kind}, qty = ${it.qty},
       unit = ${it.unit}, unit_price = ${it.unit_price}, ingredients = ${JSON.stringify(it.ingredients)}::jsonb, labor = ${it.labor},
       yields = ${it.yields}, per_person = ${it.per_person}, audience = ${it.audience}, store = ${it.store}, note = ${it.note},
-      bought = ${it.bought} where id = ${id} returning id`;
+      bought = ${it.bought}, free = ${it.free}, deposit = ${it.deposit}, extras = ${JSON.stringify(it.extras)}::jsonb,
+      contact = ${it.contact} where id = ${id} returning id`;
     if (!rows.length) throw new HttpError(404, 'Ítem no encontrado');
     return { items: await list() };
   },
