@@ -81,7 +81,7 @@ function PartyInner({ site, invite, onOpenInvite, onReplayIntro }) {
         ))}
       </nav>
 
-      <Hero cover={site.data?.cover} />
+      <Hero cover={site.data?.cover} mascotId={site.data?.theme?.mascot} />
       {invite && <MyInvitation invite={invite} onOpen={onOpenInvite} />}
       <EventInfo event={site.data?.event} error={site.error} />
       <Characters />

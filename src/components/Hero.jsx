@@ -3,11 +3,11 @@ import { photoUrl, useApi } from '../lib/api.jsx';
 const COLORS = ['#E63946', '#29B6F6', '#8E6CEF', '#7CC243', '#FF8C42', '#FF8FB1'];
 const BALLOONS = ['#E63946', '#FFD60A', '#29B6F6', '#7CC243', '#8E6CEF', '#FF8FB1'];
 
-export default function Hero({ cover }) {
+export default function Hero({ cover, mascotId }) {
   const theme = useApi('photos?kind=theme', { refreshMs: 60000 });
-  const stickers = (theme.data?.photos || []).slice(0, 6);
-  const left = stickers.filter((_, i) => i % 2 === 0);
-  const right = stickers.filter((_, i) => i % 2 === 1);
+  const stickers = theme.data?.photos || [];
+  const mascot = stickers.find((p) => p.id === mascotId) || stickers[0];
+  const friends = stickers.filter((p) => p.id !== mascot?.id).slice(0, 6);
 
   return (
     <header id="inicio" className="hero">
@@ -29,11 +29,11 @@ export default function Hero({ cover }) {
       )}
 
       <div className="hero-main">
-        {left.length > 0 && (
-          <div className="hero-side">
-            {left.map((p, i) => <img key={p.id} src={photoUrl(p.id)} alt={p.caption || 'Temática de la fiesta'} style={{ animationDelay: `${i * 0.7}s` }} />)}
-          </div>
-        )}
+        <div className="hero-friends">
+          {friends.map((p, i) => (
+            <img key={p.id} src={photoUrl(p.id)} alt={p.caption || 'Amigo de Plim Plim'} style={{ animationDelay: `${i * 0.5}s` }} />
+          ))}
+        </div>
 
         <div className="hero-center">
           <div className="cover">
@@ -55,11 +55,14 @@ export default function Hero({ cover }) {
           </div>
         </div>
 
-        {right.length > 0 && (
-          <div className="hero-side">
-            {right.map((p, i) => <img key={p.id} src={photoUrl(p.id)} alt={p.caption || 'Temática de la fiesta'} style={{ animationDelay: `${i * 0.7 + 0.35}s` }} />)}
-          </div>
-        )}
+        <div className="hero-host">
+          {mascot && (
+            <>
+              <p className="hero-speech">¡Bienvenidos al cumpleaños de Alma! 🎉</p>
+              <img src={photoUrl(mascot.id)} alt={mascot.caption || 'Plim Plim'} />
+            </>
+          )}
+        </div>
       </div>
     </header>
   );
