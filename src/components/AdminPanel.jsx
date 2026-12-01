@@ -5,10 +5,12 @@ import { ageLabel, dateLabel, fillTemplate, inviteLink, joinNames, placeLabel, p
 import LocationPicker from './LocationPicker.jsx';
 import { daysLabel, daysUntil, evPoint, geocode, mapsLink, parseCoords, wazeLink } from '../lib/location.js';
 import SendInvite from './SendInvite.jsx';
+import TabCompras from './ComprasPanel.jsx';
 
 const TABS = [
   ['invitados', '👨‍👩‍👧', 'Invitados'],
   ['difusion', '💬', 'Difusión'],
+  ['compras', '🛒', 'Compras'],
   ['fiesta', '📅', 'Fiesta'],
   ['ubicacion', '📍', 'Ubicación'],
   ['fotos', '📸', 'Fotos'],
@@ -57,6 +59,7 @@ export default function AdminPanel({ site, onClose }) {
                 <>
                   {tab === 'invitados' && <TabInvitados site={site} />}
                   {tab === 'difusion' && <TabDifusion site={site} />}
+                  {tab === 'compras' && <TabCompras />}
                   {tab === 'fiesta' && <TabFiesta site={site} />}
                   {tab === 'ubicacion' && <TabUbicacion site={site} />}
                   {tab === 'fotos' && <TabFotos />}

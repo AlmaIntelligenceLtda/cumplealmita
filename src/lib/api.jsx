@@ -33,6 +33,13 @@ export async function api(path, { method = 'GET', body } = {}) {
 
 export const photoUrl = (id) => `/api/photo?id=${encodeURIComponent(id)}`;
 
+/** Descarga un archivo privado (p. ej. boletas) con el PIN y devuelve una URL local (blob:). */
+export async function privateFileUrl(id) {
+  const res = await fetch(photoUrl(id), { headers: { 'x-admin-pin': getPin() } });
+  if (!res.ok) throw new Error(`Error ${res.status}`);
+  return URL.createObjectURL(await res.blob());
+}
+
 /** Pide a todas las secciones que recarguen sus datos (p. ej. tras cambios del organizador). */
 export const refreshAll = () => window.dispatchEvent(new Event('alma-refresh'));
 
