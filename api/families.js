@@ -59,7 +59,7 @@ export async function listFamilies() {
   const [families, guests, invitations] = await Promise.all([
     sql`select id, name, mode, phone, note, created_at from families order by created_at asc`,
     sql`select id, family_id, name, kind, age, phone, attending, responded_at, position from guests order by position asc`,
-    sql`select id, code, family_id, guest_id, note, sent_at, reminded_at, opened_at, responded_at from invitations order by created_at asc`,
+    sql`select id, code, family_id, guest_id, note, sent_at, reminded_at, regret_sent_at, opened_at, responded_at from invitations order by created_at asc`,
   ]);
   return families.map((f) => ({
     ...f,

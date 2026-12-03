@@ -473,6 +473,77 @@ export function drawReminder(assets, ev, to, days, pending) {
   return cv;
 }
 
+/**
+ * Para quienes avisaron que no vienen: foto grande de Alma, título y un mensaje cariñoso (configurables).
+ * @param {{title: string, text: string}} cfg
+ */
+export function drawRegret(assets, to, cfg) {
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.textAlign = 'center';
+  background(ctx);
+
+  // Destinatario
+  ctx.font = font(600, 36);
+  const label = `Para: ${to}`;
+  const tw = Math.min(ctx.measureText(label).width, 820) + 70;
+  roundRect(ctx, W / 2 - tw / 2, 102, tw, 66, 33);
+  ctx.fillStyle = C.purple;
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillText(label, W / 2, 147, 820);
+
+  // Foto de Alma
+  photoFrame(ctx, assets.photo, W / 2, 470, 230);
+
+  // Título (hasta 2 líneas)
+  let size = 104;
+  ctx.font = font(700, size);
+  let lines = wrap(ctx, cfg.title, W - 140);
+  while ((lines.length > 2 || lines.some((l) => ctx.measureText(l).width > W - 140)) && size > 56) {
+    ctx.font = font(700, (size -= 4));
+    lines = wrap(ctx, cfg.title, W - 140);
+  }
+  let y = 860;
+  for (const l of lines.slice(0, 2)) {
+    bubbleText(ctx, l, W / 2, y, C.red, { lw: 16, off: 10 });
+    y += size * 1.08;
+  }
+
+  // Mensaje en una tarjeta blanca
+  ctx.font = font(600, 42);
+  const body = wrap(ctx, cfg.text, W - 220).slice(0, 5);
+  const boxH = body.length * 56 + 60;
+  const by = Math.min(y - 20, H - boxH - 130);
+  ctx.save();
+  ctx.shadowColor = 'rgba(43,29,82,0.15)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  roundRect(ctx, 80, by, W - 160, boxH, 40);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = C.ink;
+  body.forEach((l, i) => ctx.fillText(l, W / 2, by + 74 + i * 56, W - 220));
+
+  // Firma
+  ctx.font = font(700, 62);
+  const sign = 'Alma Amelia';
+  let x = W / 2 - ctx.measureText(sign).width / 2;
+  ctx.textAlign = 'left';
+  [...sign].forEach((ch, i) => {
+    if (ch !== ' ') bubbleText(ctx, ch, x, H - 56, NAME_COLORS[i] || C.red, { lw: 10, off: 6 });
+    x += ctx.measureText(ch).width;
+  });
+  ctx.textAlign = 'center';
+  ctx.font = font(400, 54);
+  ctx.fillText('💛', W / 2 - 250, H - 60);
+  ctx.fillText('💛', W / 2 + 250, H - 60);
+  return cv;
+}
+
 export const canvasToBlob = (cv, type = 'image/jpeg', q = 0.9) => new Promise((r) => cv.toBlob(r, type, q));
 
 /** Nombre de archivo amigable. */

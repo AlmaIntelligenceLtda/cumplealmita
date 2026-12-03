@@ -1,33 +1,50 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../lib/api.jsx';
+import { api, photoUrl } from '../lib/api.jsx';
 import { evPoint } from '../lib/location.js';
-import { canvasToBlob, drawInvite, drawReminder, inviteFileName, loadInviteAssets } from '../lib/inviteImage.js';
+import { canvasToBlob, drawInvite, drawRegret, drawReminder, inviteFileName, loadInviteAssets } from '../lib/inviteImage.js';
 
 /**
  * Ventana para enviar por WhatsApp la invitación (o el recordatorio con mapa) con la imagen de Alma.
  * reminder = { days, pending } para el recordatorio de confirmación.
+ * regret = true para el mensaje a quienes no vienen (imagen propia o generada, según site.data.regret).
  * - Teléfono: "Compartir" manda imagen + mensaje juntos (eliges el chat en WhatsApp).
  * - Computador: copia la imagen y abre el chat del invitado; solo pegas (Ctrl+V) y envías.
  */
-export default function SendInvite({ site, item, text, waUrl, reminder = null, onMarked, onClose }) {
+export default function SendInvite({ site, item, text, waUrl, reminder = null, regret = false, onMarked, onClose }) {
   const [state, setState] = useState({ url: '', file: null, error: '' });
   const [msg, setMsg] = useState('');
   const assetsRef = useRef(null);
   const to = item.name;
+  const cfg = site.data.regret;
+  const kind = regret ? 'regret' : reminder ? 'reminder' : 'invite';
+  const title = { invite: '💌 Invitación', reminder: '⏰ Recordatorio', regret: '💛 Mensaje' }[kind];
 
   useEffect(() => {
     let alive = true;
     let url = '';
     (async () => {
       try {
-        assetsRef.current ??= await loadInviteAssets(site.data.cover, reminder ? site.data.event : null);
-        const cv = reminder
-          ? drawReminder(assetsRef.current, site.data.event, to, reminder.days, reminder.pending)
-          : drawInvite(assetsRef.current, site.data.event, to);
-        const blob = await canvasToBlob(cv);
+        let blob;
+        if (regret && cfg.image) {
+          // Imagen propia subida por el organizador: se envía tal cual
+          const r = await fetch(photoUrl(cfg.image));
+          if (!r.ok) throw new Error('no se encontró la imagen configurada');
+          blob = await r.blob();
+        } else {
+          assetsRef.current ??= await loadInviteAssets(site.data.cover, reminder ? site.data.event : null);
+          const cv = regret
+            ? drawRegret(assetsRef.current, to, cfg)
+            : reminder
+              ? drawReminder(assetsRef.current, site.data.event, to, reminder.days, reminder.pending)
+              : drawInvite(assetsRef.current, site.data.event, to);
+          blob = await canvasToBlob(cv);
+        }
         if (!alive) return;
         url = URL.createObjectURL(blob);
-        setState({ url, file: new File([blob], inviteFileName(to, reminder ? 'recordatorio-alma' : 'invitacion-alma'), { type: 'image/jpeg' }), error: '' });
+        const prefix = { invite: 'invitacion-alma', reminder: 'recordatorio-alma', regret: 'alma-te-extranara' }[kind];
+        const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+        const name = inviteFileName(to, prefix).replace(/\.jpg$/, `.${ext}`);
+        setState({ url, file: new File([blob], name, { type: blob.type || 'image/jpeg' }), error: '' });
       } catch (e) {
         if (alive) setState({ url: '', file: null, error: 'No se pudo crear la imagen: ' + e.message });
       }
@@ -36,7 +53,7 @@ export default function SendInvite({ site, item, text, waUrl, reminder = null, o
       alive = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [site.data.cover, site.data.event, to, reminder?.days, reminder?.pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [site.data.cover, site.data.event, cfg?.image, cfg?.title, cfg?.text, regret, to, reminder?.days, reminder?.pending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
@@ -46,7 +63,7 @@ export default function SendInvite({ site, item, text, waUrl, reminder = null, o
 
   const mark = async () => {
     try {
-      const { invitation } = await api('invitations', { method: 'POST', body: { id: item.inv.id, sent: true, kind: reminder ? 'reminder' : 'invite' } });
+      const { invitation } = await api('invitations', { method: 'POST', body: { id: item.inv.id, sent: true, kind } });
       onMarked(item.inv.id, invitation);
     } catch (e) {
       setMsg('❌ ' + e.message);
@@ -99,14 +116,14 @@ export default function SendInvite({ site, item, text, waUrl, reminder = null, o
     <div className="lightbox send-inv" onClick={onClose}>
       <div className="send-inv-box" onClick={(e) => e.stopPropagation()}>
         <button className="lb-close" onClick={onClose} aria-label="Cerrar">✕</button>
-        <h3 className="adm-h">{reminder ? '⏰ Recordatorio' : '💌 Invitación'} para {to}</h3>
+        <h3 className="adm-h">{title} para {to}</h3>
 
         <div className="send-inv-img">
-          {state.url ? <img src={state.url} alt={`${reminder ? 'Recordatorio' : 'Invitación'} para ${to}`} /> : <p className="muted">{state.error || 'Preparando la imagen…'}</p>}
+          {state.url ? <img src={state.url} alt={`${title} para ${to}`} /> : <p className="muted">{state.error || 'Preparando la imagen…'}</p>}
         </div>
 
         {reminder && !evPoint(site.data.event) && <p className="warn small center">⚠️ La fiesta no tiene pin en el mapa (pestaña Ubicación): la imagen saldrá sin mapa.</p>}
-        {!site.data.cover && <p className="warn small center">⚠️ Aún no subes la foto de Alma (pestaña Fotos). La imagen saldrá con una torta 🎂.</p>}
+        {!site.data.cover && !(regret && cfg.image) && <p className="warn small center">⚠️ Aún no subes la foto de Alma (pestaña Fotos). La imagen saldrá con una torta 🎂.</p>}
 
         <div className="send-inv-btns">
           {canShareFiles && (

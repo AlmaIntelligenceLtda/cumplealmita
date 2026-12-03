@@ -33,6 +33,17 @@ const DEFAULT_WHATSAPP = {
     '{confirmacion}\n\n' +
     '📅 {fecha}\n📍 {lugar}\n\n' +
     '🗺️ Google Maps: {maps}\n🚗 Waze: {waze}',
+  regret:
+    '¡Hola {nombre}! 💛\n' +
+    'Nos dio pena saber que no podrán acompañarnos en el cumpleaños de *Alma Amelia* 🎈\n\n' +
+    'Gracias por avisarnos. Alma siempre estará feliz de verlos y conocerlos, ¡las puertas están abiertas para cuando quieran! 🤗',
+};
+
+/** Imagen para quienes no vienen: una propia subida por el organizador (image) o la generada con estos textos. */
+const DEFAULT_REGRET = {
+  image: null,
+  title: '¡Te vamos a extrañar!',
+  text: 'Lamentamos que no puedas venir. Alma siempre estará feliz de conocerte y compartir contigo 💛',
 };
 
 const coord = (v, max) => {
@@ -66,13 +77,14 @@ export default route({
       requireAdmin(req);
       return resolveMapsLink(link);
     }
-    const rows = await db()`select key, value from settings where key in ('event', 'cover', 'theme', 'whatsapp')`;
+    const rows = await db()`select key, value from settings where key in ('event', 'cover', 'theme', 'whatsapp', 'regret')`;
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     return {
       event: { ...DEFAULT_EVENT, ...(map.event || {}) },
       cover: map.cover?.id || null,
       theme: { ...DEFAULT_THEME, ...(map.theme || {}) },
       whatsapp: { ...DEFAULT_WHATSAPP, ...(map.whatsapp || {}) },
+      regret: { ...DEFAULT_REGRET, ...(map.regret || {}) },
     };
   },
 
@@ -110,18 +122,46 @@ export default route({
       out.whatsapp = {
         template: text(b.whatsapp.template, 1500) || DEFAULT_WHATSAPP.template,
         reminder: text(b.whatsapp.reminder, 1500) || DEFAULT_WHATSAPP.reminder,
+        regret: text(b.whatsapp.regret, 1500) || DEFAULT_WHATSAPP.regret,
       };
       await upsert('whatsapp', out.whatsapp);
+    }
+    if (b.regret) {
+      const sql = db();
+      const [cur] = await sql`select value from settings where key = 'regret'`;
+      let image = cur?.value?.image || null;
+      if (b.regret.image === null && image) {
+        await sql`delete from photos where id = ${image} and kind = 'regret'`;
+        image = null;
+      }
+      out.regret = {
+        image,
+        title: text(b.regret.title, 80) || DEFAULT_REGRET.title,
+        text: text(b.regret.text, 300) || DEFAULT_REGRET.text,
+      };
+      await upsert('regret', out.regret);
     }
     return out;
   },
 
-  // Foto de portada de Alma (solo organizador)
+  // Foto de portada de Alma, o imagen propia para los que no vienen (kind: 'regret') (solo organizador)
   POST: async (req) => {
     requireAdmin(req);
-    const { mime, data } = parseImage((await readBody(req)).dataUrl);
+    const b = await readBody(req);
+    const { mime, data } = parseImage(b.dataUrl);
     const id = newId();
     const sql = db();
+    if (b.kind === 'regret') {
+      const [cur] = await sql`select value from settings where key = 'regret'`;
+      const regret = { ...DEFAULT_REGRET, ...(cur?.value || {}), image: id };
+      await sql.transaction([
+        sql`delete from photos where kind = 'regret'`,
+        sql`insert into photos (id, kind, mime, data) values (${id}, 'regret', ${mime}, ${data})`,
+        sql`insert into settings (key, value, updated_at) values ('regret', ${JSON.stringify(regret)}::jsonb, now())
+          on conflict (key) do update set value = excluded.value, updated_at = now()`,
+      ]);
+      return { regret };
+    }
     await sql.transaction([
       sql`delete from photos where kind = 'cover'`,
       sql`insert into photos (id, kind, mime, data) values (${id}, 'cover', ${mime}, ${data})`,

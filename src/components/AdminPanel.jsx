@@ -5,6 +5,7 @@ import { ageLabel, dateLabel, fillTemplate, inviteLink, joinNames, placeLabel, p
 import LocationPicker from './LocationPicker.jsx';
 import { daysLabel, daysUntil, evPoint, geocode, mapsLink, parseCoords, wazeLink } from '../lib/location.js';
 import SendInvite from './SendInvite.jsx';
+import { drawRegret, loadInviteAssets } from '../lib/inviteImage.js';
 import TabCompras from './ComprasPanel.jsx';
 
 const TABS = [
@@ -183,23 +184,35 @@ function reminderText(site, item, days, tpl = site.data.whatsapp.reminder) {
   });
 }
 
-/** Botón "Enviar": abre la ventana con la imagen (invitación o recordatorio) y las opciones de WhatsApp. */
+/** Mensaje para quienes avisaron que no vienen. */
+function regretText(site, item, tpl = site.data.whatsapp.regret) {
+  const ev = site.data.event;
+  return fillTemplate(tpl, {
+    nombre: item.guest ? item.name.split(' ')[0] : item.name,
+    fecha: `${dateLabel(ev)}${ev.time ? `, ${ev.time} hrs` : ''}`,
+    lugar: placeLabel(ev),
+    link: inviteLink(item.inv.code),
+  });
+}
+
+/** Botón "Enviar": abre la ventana con la imagen (invitación, recordatorio o "te extrañaremos") y las opciones de WhatsApp. */
 function useInviteSender(site, onMarked) {
-  const [state, setState] = useState(null); // { item, reminder }
-  const send = (it, reminder = null) => {
+  const [state, setState] = useState(null); // { item, reminder, regret }
+  const send = (it, reminder = null, regret = false) => {
     if (!waPhone(it.phone)) return alert(`${it.name} no tiene un WhatsApp válido. Agrégalo en la pestaña Invitados.`);
-    setState({ item: it, reminder });
+    setState({ item: it, reminder, regret });
   };
   let modal = null;
   if (state) {
-    const { item, reminder } = state;
-    const text = reminder ? reminderText(site, item, reminder.days) : whatsappText(site, item);
+    const { item, reminder, regret } = state;
+    const text = regret ? regretText(site, item) : reminder ? reminderText(site, item, reminder.days) : whatsappText(site, item);
     modal = (
       <SendInvite
         site={site}
         item={item}
         text={text}
         reminder={reminder}
+        regret={regret}
         waUrl={`https://wa.me/${waPhone(item.phone)}?text=${encodeURIComponent(text)}`}
         onMarked={onMarked}
         onClose={() => setState(null)}
@@ -227,6 +240,7 @@ function TabInvitados({ site }) {
   const { data, setData, error } = useApi('families', { refreshMs: 20000 });
   const [editing, setEditing] = useState(null); // null | {} (nueva) | familia
   const [q, setQ] = useState('');
+  const [view, setView] = useState(null); // lista de nombres al tocar un total
   const [msg, flash] = useFlash();
   const families = data?.families || [];
   const all = families.flatMap((f) => f.guests);
@@ -234,7 +248,7 @@ function TabInvitados({ site }) {
   const shown = families.filter((f) => !q || `${f.name} ${f.guests.map((g) => g.name).join(' ')}`.toLowerCase().includes(q.toLowerCase()));
 
   const markSent = (id, row) =>
-    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at: row.sent_at, reminded_at: row.reminded_at } : i)) })) }));
+    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, ...row } : i)) })) }));
   const [sendInvite, sendModal] = useInviteSender(site, markSent);
 
   const remove = async (f) => {
@@ -278,12 +292,17 @@ function TabInvitados({ site }) {
     <div>
       {sendModal}
       <div className="totals five">
-        <div className="tot c4"><b>{all.length}</b><span>invitados</span></div>
-        <div className="tot c2"><b>{t.yesAdults}</b><span>adultos vienen</span></div>
-        <div className="tot c1"><b>{t.yesKids}</b><span>niños vienen</span></div>
-        <div className="tot c0"><b>{t.no}</b><span>no vienen</span></div>
-        <div className="tot c3"><b>{t.pending}</b><span>sin respuesta</span></div>
+        {[['all', 'c4', all.length, 'invitados'], ['yesAdults', 'c2', t.yesAdults, 'adultos vienen'], ['yesKids', 'c1', t.yesKids, 'niños vienen'], ['no', 'c0', t.no, 'no vienen'], ['pending', 'c3', t.pending, 'sin respuesta']].map(([id, c, n, l]) => (
+          <button key={id} type="button" className={`tot ${c} tot-btn ${view === id ? 'on' : ''}`} onClick={() => setView(view === id ? null : id)} title="Ver la lista de nombres">
+            <b>{n}</b><span>{l}</span>
+          </button>
+        ))}
       </div>
+      {view ? (
+        <GuestList families={families} view={view} setView={setView} copy={copy} />
+      ) : (
+        families.length > 0 && <p className="muted small center">👆 Toca un número para ver la lista con los nombres.</p>
+      )}
 
       <div className="row wrap center">
         <button className="btn btn-green" onClick={() => setEditing({})}>➕ Nueva familia</button>
@@ -351,6 +370,66 @@ function TabInvitados({ site }) {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/* ---------- Lista de nombres por estado (al tocar un total) ---------- */
+const GUEST_VIEWS = [
+  ['all', '👥 Todos', () => true],
+  ['yes', '✅ Vienen', (g) => g.attending === true],
+  ['yesAdults', '🧑 Adultos que vienen', (g) => g.attending === true && g.kind !== 'child'],
+  ['yesKids', '🧒 Niños que vienen', (g) => g.attending === true && g.kind === 'child'],
+  ['no', '❌ No vienen', (g) => g.attending === false],
+  ['pending', '⏳ Sin respuesta', (g) => g.attending == null],
+];
+
+function GuestList({ families, view, setView, copy }) {
+  const [, label, test] = GUEST_VIEWS.find(([id]) => id === view);
+  const rows = families.flatMap((f) => f.guests.filter(test).map((g) => ({ ...g, family: f.name })));
+  const kidInfo = (g) => (g.kind === 'child' ? `niño/a${g.age != null ? `, ${ageLabel(g.age)}` : ''}` : '');
+  const nk = rows.filter((g) => g.kind === 'child').length;
+
+  const copyList = () =>
+    copy(
+      `🎪 Cumple de Alma — ${label.replace(/^\S+\s/, '')} (${rows.length})\n\n` +
+        rows.map((g, i) => `${i + 1}. ${view === 'all' || view === 'yes' ? statusIcon(g) + ' ' : ''}${g.name}${kidInfo(g) ? ` (${kidInfo(g)})` : ''} — ${g.family}`).join('\n'),
+      '📋 Lista copiada'
+    );
+
+  return (
+    <div className="card guest-view">
+      <div className="guest-view-head">
+        <h3 className="adm-h">{label} <span className="muted">({rows.length})</span></h3>
+        <button className="admin-x" onClick={() => setView(null)} aria-label="Cerrar lista">✕</button>
+      </div>
+      <div className="row wrap center" style={{ marginTop: 0 }}>
+        {GUEST_VIEWS.map(([id, l, fn]) => (
+          <button key={id} className={`chip ${view === id ? 'on' : ''}`} style={{ '--c': '#2b1d52' }} onClick={() => setView(id)}>
+            {l} ({families.reduce((a, f) => a + f.guests.filter(fn).length, 0)})
+          </button>
+        ))}
+      </div>
+      {rows.length === 0 ? (
+        <p className="muted center">Nadie por aquí.</p>
+      ) : (
+        <>
+          <p className="muted small center">{plural(rows.length - nk, 'adulto', 'adultos')} y {plural(nk, 'niño', 'niños')}</p>
+          <ol className="guest-names">
+            {rows.map((g) => (
+              <li key={g.id} className={g.attending === true ? 'yes' : g.attending === false ? 'no' : ''}>
+                <span className="gn-ico">{statusIcon(g)}</span>
+                <span className="gn-name">
+                  <b>{g.name}</b>
+                  {kidInfo(g) && <small> · 🧒 {kidInfo(g)}</small>}
+                </span>
+                <span className="gn-fam muted small">{g.family}</span>
+              </li>
+            ))}
+          </ol>
+          <div className="row center"><button className="btn btn-small btn-ghost" onClick={copyList}>📋 Copiar esta lista</button></div>
+        </>
+      )}
     </div>
   );
 }
@@ -454,7 +533,7 @@ function TabDifusion({ site }) {
   const preview = items[0] || null;
 
   const markSent = (id, row) =>
-    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, sent_at: row.sent_at, reminded_at: row.reminded_at } : i)) })) }));
+    setData((d) => ({ families: d.families.map((f) => ({ ...f, invitations: f.invitations.map((i) => (i.id === id ? { ...i, ...row } : i)) })) }));
 
   const [send, sendModal] = useInviteSender(site, markSent);
   const unmark = async (it, kind = 'invite') => {
@@ -488,6 +567,7 @@ function TabDifusion({ site }) {
     <>
       {sendModal}
       <ReminderCard site={site} items={items} send={send} unmark={unmark} />
+      <RegretCard site={site} items={items} send={send} unmark={unmark} />
 
       <div className="card">
         <h3 className="adm-h">💬 Difusión por WhatsApp</h3>
@@ -679,6 +759,168 @@ function ReminderCard({ site, items, send, unmark }) {
 }
 
 /* ---------- Fiesta ---------- */
+/* ---------- Mensaje para quienes no vienen ---------- */
+function RegretPreview({ site, cfg, to }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    let alive = true;
+    if (cfg.image) {
+      setUrl(photoUrl(cfg.image));
+      return;
+    }
+    (async () => {
+      const assets = await loadInviteAssets(site.data.cover);
+      if (alive) setUrl(drawRegret(assets, to, cfg).toDataURL('image/jpeg', 0.8));
+    })();
+    return () => { alive = false; };
+  }, [site.data.cover, cfg.image, cfg.title, cfg.text, to]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div className="regret-preview">{url ? <img src={url} alt="Vista previa de la imagen" /> : <p className="muted">Preparando…</p>}</div>;
+}
+
+function RegretCard({ site, items, send, unmark }) {
+  const saved = site.data.regret;
+  const [cfg, setCfg] = useState({ title: saved.title, text: saved.text });
+  const [tpl, setTpl] = useState(site.data.whatsapp.regret);
+  const [filter, setFilter] = useState('pendientes');
+  const [busy, setBusy] = useState(false);
+  const [msg, flash] = useFlash();
+  const input = useRef(null);
+
+  // Invitaciones donde todos avisaron que no vienen
+  const list = items.filter((it) => rsvpState(it).allNo);
+  const pend = list.filter((it) => !it.inv.regret_sent_at);
+  const done = list.filter((it) => it.inv.regret_sent_at);
+  const shown = { pendientes: pend, enviados: done, todos: list }[filter];
+  const next = pend.find((it) => waPhone(it.phone));
+  const sample = list[0];
+  const go = (it) => send(it, null, true);
+
+  const save = async () => {
+    try {
+      await api('event', { method: 'PUT', body: { regret: cfg, whatsapp: { ...site.data.whatsapp, regret: tpl } } });
+      await site.reload();
+      flash('✅ Imagen y mensaje guardados');
+    } catch (e) {
+      flash('❌ ' + e.message);
+    }
+  };
+
+  const upload = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    setBusy(true);
+    try {
+      await api('event', { method: 'POST', body: { kind: 'regret', dataUrl: await compressImage(f, { max: 1350, quality: 0.85 }) } });
+      await site.reload();
+      flash('✅ Imagen propia subida: se enviará esa');
+    } catch (er) {
+      flash('❌ ' + er.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeImage = async () => {
+    if (!confirm('¿Quitar tu imagen y volver a la imagen generada con la foto de Alma?')) return;
+    try {
+      await api('event', { method: 'PUT', body: { regret: { ...cfg, image: null } } });
+      await site.reload();
+      flash('✅ Se usará la imagen generada');
+    } catch (e) {
+      flash('❌ ' + e.message);
+    }
+  };
+
+  return (
+    <div className="card">
+      <h3 className="adm-h">💛 Para los que no vienen</h3>
+      <p className="muted">
+        Manda a quienes avisaron que <b>no pueden ir</b> una imagen cariñosa (“lamentamos que no puedas venir, Alma siempre estará feliz de conocerte…”).
+        Puedes usar la imagen generada con la foto de Alma o <b>subir tu propia imagen</b>.
+      </p>
+
+      <div className="totals three">
+        <div className="tot c0"><b>{list.length}</b><span>no vienen</span></div>
+        <div className="tot c3"><b>{pend.length}</b><span>por enviar</span></div>
+        <div className="tot c2"><b>{done.length}</b><span>enviados</span></div>
+      </div>
+
+      <div className="row center">
+        <button className="btn btn-big btn-pink" disabled={!next} onClick={() => go(next)}>
+          {next ? `💛 Enviar a la siguiente: ${next.name}` : list.length ? (pend.length ? '⚠️ Las pendientes no tienen WhatsApp' : '✅ ¡Todos recibieron su mensaje!') : 'Nadie ha dicho que no 🎉'}
+        </button>
+      </div>
+
+      {list.length > 0 && (
+        <>
+          <div className="row wrap center">
+            {[['pendientes', `💌 Por enviar (${pend.length})`], ['enviados', `📤 Enviados (${done.length})`], ['todos', `Todos (${list.length})`]].map(([id, l]) => (
+              <button key={id} className={`chip ${filter === id ? 'on' : ''}`} style={{ '--c': '#2b1d52' }} onClick={() => setFilter(id)}>{l}</button>
+            ))}
+          </div>
+          {shown.length === 0 && <p className="muted center">Nada por aquí.</p>}
+          <div className="inv-rows">
+            {shown.map((it) => (
+              <div key={it.inv.id} className="inv-row">
+                <div className="inv-row-info">
+                  <b>❌ {it.name}</b>
+                  {it.guest && <span className="muted small">de {it.family.name}</span>}
+                  {!it.guest && <span className="muted small">{joinNames(it.covered.map((g) => g.name.split(' ')[0]))}</span>}
+                  <span className={waPhone(it.phone) ? 'muted small' : 'warn small'}>{waPhone(it.phone) ? `📱 ${it.phone}` : '⚠️ Sin WhatsApp'}</span>
+                  {it.inv.regret_sent_at && <span className="st-chip on">💛 Enviado {new Date(it.inv.regret_sent_at).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</span>}
+                </div>
+                <div className="inv-row-btns">
+                  <button className="btn btn-small btn-pink" disabled={!waPhone(it.phone)} onClick={() => go(it)}>💛 {it.inv.regret_sent_at ? 'Enviar otra vez' : 'Enviar'}</button>
+                  {it.inv.regret_sent_at && <button className="btn btn-small btn-ghost" title="Marcar como no enviado" onClick={() => unmark(it, 'regret')}>↺</button>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <details className="remind-tpl">
+        <summary>🖼️ Configurar imagen y mensaje</summary>
+        <div className="regret-config">
+          <RegretPreview site={site} cfg={{ ...cfg, image: saved.image }} to={sample?.name || 'Familia Pérez'} />
+          <div className="form">
+            <div className="row wrap center" style={{ marginTop: 0 }}>
+              <button type="button" className="btn btn-small btn-blue" disabled={busy} onClick={() => input.current.click()}>
+                {busy ? 'Subiendo…' : saved.image ? '🔄 Cambiar mi imagen' : '📷 Subir mi propia imagen'}
+              </button>
+              {saved.image && <button type="button" className="btn btn-small btn-ghost" onClick={removeImage}>✕ Usar la imagen generada</button>}
+              <input ref={input} type="file" accept="image/*" hidden onChange={upload} />
+            </div>
+            {saved.image ? (
+              <p className="muted small">Se enviará <b>tu imagen</b> tal cual, a todos por igual.</p>
+            ) : (
+              <>
+                <p className="muted small">Imagen generada con la foto de Alma y el nombre de cada invitado. Personaliza los textos:</p>
+                <label>Título<input maxLength={80} value={cfg.title} onChange={(e) => setCfg({ ...cfg, title: e.target.value })} /></label>
+                <label>Texto<textarea rows={3} maxLength={300} value={cfg.text} onChange={(e) => setCfg({ ...cfg, text: e.target.value })} /></label>
+              </>
+            )}
+            <label>
+              Mensaje de WhatsApp
+              <textarea rows={6} maxLength={1500} value={tpl} onChange={(e) => setTpl(e.target.value)} />
+            </label>
+            <p className="muted small">Usa <code>{'{nombre}'}</code>, <code>{'{fecha}'}</code>, <code>{'{lugar}'}</code> y <code>{'{link}'}</code>.</p>
+            {sample && (
+              <div className="wa-preview">
+                <small>Vista previa ({sample.name}):</small>
+                <div className="wa-bubble">{regretText(site, sample, tpl)}</div>
+              </div>
+            )}
+            <div className="row center"><button type="button" className="btn btn-green" onClick={save}>💾 Guardar</button></div>
+          </div>
+        </div>
+      </details>
+      <Flash msg={msg} />
+    </div>
+  );
+}
+
 function TabFiesta({ site }) {
   const [d, setD] = useState(site.data.event);
   const [msg, flash] = useFlash();

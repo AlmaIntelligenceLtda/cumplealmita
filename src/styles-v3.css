@@ -449,3 +449,24 @@
   .hero-friends { order: 2; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .hero-friends img { max-width: 90px; }
 }
+
+/* Totales clickeables → lista de nombres */
+button.tot { border: 0; font: inherit; cursor: pointer; transition: transform .12s, box-shadow .12s; }
+button.tot:hover { transform: translateY(-2px); }
+button.tot.on { outline: 4px solid var(--yellow, #FFD60A); outline-offset: 2px; transform: translateY(-2px); }
+.guest-view { margin-top: 14px; }
+.guest-view-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guest-view-head .adm-h { margin: 0; }
+.guest-names { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+.guest-names li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; background: #f6f2ff; }
+.guest-names li.yes { background: #eaf7df; }
+.guest-names li.no { background: #ffe7ea; }
+.guest-names .gn-name { flex: 1; min-width: 0; }
+.guest-names .gn-fam { text-align: right; }
+@media (max-width: 520px) { .guest-names li { flex-wrap: wrap; } .guest-names .gn-fam { width: 100%; text-align: left; padding-left: 30px; } }
+
+/* Mensaje para los que no vienen */
+.regret-config { display: grid; grid-template-columns: 260px 1fr; gap: 16px; align-items: start; margin-top: 10px; }
+.regret-preview { border-radius: 16px; overflow: hidden; background: #f6f2ff; min-height: 120px; display: grid; place-items: center; }
+.regret-preview img { width: 100%; display: block; }
+@media (max-width: 640px) { .regret-config { grid-template-columns: 1fr; } .regret-preview { max-width: 320px; margin: 0 auto; } }
